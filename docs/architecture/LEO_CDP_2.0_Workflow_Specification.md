@@ -1,1393 +1,728 @@
 # LEO Context Data Platform 2.0
+## Data Pipeline & JSON Schema Contract Specification
 
-## Workflow Specification --- From Customer Experience to Context, Decisions, and Continuous Learning
+**Version:** 2.0.1 (contract design baseline)  
+**Status:** Proposed reference implementation  
+**Schema dialect:** JSON Schema Draft 2020-12  
+**Event envelope:** CloudEvents-compatible JSON envelope  
+**Core loop:** Experience → Learned Model → Kernel / Lens → Perception → Interpretation → Action → New Experience
 
-**Product:** LEO CDP\
-**Version:** 2.0\
-**Document type:** Product workflow and capability description\
-**Core principle:** Experience → Learned Model → Kernel / Lens →
-Perception → Interpretation → Action → New Experience
+> This specification is a proposed engineering contract derived from the LEO CDP 2.0 workflow. The schemas and example payloads are implementation-ready starting points, not evidence that the corresponding services already exist. Replace example namespaces, topic names, enum values, and business policies with the deployed environment's actual conventions before production rollout.
 
-------------------------------------------------------------------------
+---
 
-## 1. Executive Overview
+## 1. Architecture: workflow becomes a data contract graph
 
-LEO Context Data Platform 2.0 (LEO CDP 2.0) evolves the traditional
-Customer Data Platform from a system that primarily collects, unifies,
-segments, and activates customer data into a **Context Intelligence &
-Decision Platform**.
+LEO CDP 2.0 should not implement the seven stages as seven tightly coupled services that pass arbitrary JSON to one another. Each stage should publish a versioned contract. Producers validate before publish; consumers validate on ingress; transformations preserve lineage, tenant scope, correlation, and evidence.
 
-The platform continuously transforms customer experiences into
-structured context, interprets that context against business goals and
-policy constraints, selects appropriate decisions, activates actions
-across channels, and learns from the resulting outcomes.
-
-The workflow consists of seven connected stages:
-
-1.  **Experience** --- Capture what happened across customer
-    touchpoints.
-2.  **Learned Model** --- Convert accumulated data into analytical and
-    predictive knowledge.
-3.  **Kernel / Lens** --- Maintain a dynamic model of who the customer
-    is, what they value, and what may motivate them.
-4.  **Perception** --- Assemble the customer's current, real-time
-    context.
-5.  **Interpretation** --- Reason about what the context means and
-    determine what should happen next.
-6.  **Action** --- Execute decisions through personalization, campaigns,
-    recommendations, agents, and workflows.
-7.  **New Experience** --- Capture customer responses and business
-    outcomes as new evidence for the next learning cycle.
-
-These stages are not independent products or a one-way batch pipeline.
-They form a continuous operating loop. New events can update the
-customer's current context immediately, while accumulated outcomes
-improve analytical models, decision policies, and the Dynamic Persona
-over time.
-
-### 1.1 Product outcomes
-
-LEO CDP 2.0 is designed to help an organization:
-
--   Understand customers across channels and over time.
--   Build a unified, evidence-based view of each customer.
--   Recognize customer intent, needs, interests, values, and evolving
-    state.
--   Interpret events in context rather than treating each event as an
-    isolated signal.
--   Make explainable, policy-aware decisions.
--   Personalize customer experiences across channels.
--   Orchestrate campaigns, recommendations, and AI-agent actions.
--   Measure outcomes and continuously improve future decisions.
-
-### 1.2 Conceptual operating model
-
-``` text
-CUSTOMER EXPERIENCE
-        |
-        v
-1. EXPERIENCE
-Capture events, transactions, conversations, and customer data
-        |
-        v
-2. LEARNED MODEL
-Analytics, BI, RFM / CLV, prediction, scoring, behavioral patterns
-        |
-        v
-3. KERNEL / LENS
-Dynamic Persona: interests, intent, values, needs, state, confidence
-        |
-        v
-4. PERCEPTION
-Assemble current context from real-time signals, channels, situation,
-environment, and in-the-moment needs
-        |
-        v
-5. INTERPRETATION
-Analyze context, evaluate goals and policies, explain decision,
-select Next Best Action
-        |
-        v
-6. ACTION
-Personalization, campaigns, recommendations, AI agents,
-omnichannel activation, workflow automation
-        |
-        v
-7. NEW EXPERIENCE
-Responses, conversions, feedback, satisfaction, retention, new events
-        |
-        +--------------------> back to EXPERIENCE
-        |
-        +--------------------> update LEARNED MODEL and DYNAMIC PERSONA
+```text
+                         ┌──────────────────────────────┐
+Sources / SDK / API ---> │ 1. EXPERIENCE EVENT         │
+                         │ Canonical event + identity   │
+                         └──────────────┬───────────────┘
+                                        │
+                        ┌───────────────┴───────────────┐
+                        │                               │
+                        v                               v
+             ┌────────────────────┐          ┌────────────────────┐
+             │ 2. LEARNED SIGNAL  │          │ 4. PERCEPTION      │
+             │ Features / scores  │          │ Context snapshot   │
+             │ segments / models  │          └─────────┬──────────┘
+             └─────────┬──────────┘                    │
+                       v                               │
+             ┌────────────────────┐                    │
+             │ 3. PERSONA STATE   │--------------------┘
+             │ Dynamic Persona    │
+             └────────────────────┘
+                                                       v
+                                            ┌────────────────────┐
+                                            │ 5. DECISION RECORD │
+                                            │ NBA + explanation  │
+                                            │ policy evaluation  │
+                                            └─────────┬──────────┘
+                                                      v
+                                            ┌────────────────────┐
+                                            │ 6. ACTION COMMAND  │
+                                            │ 6. ACTION RESULT   │
+                                            └─────────┬──────────┘
+                                                      v
+                                            ┌────────────────────┐
+                                            │ 7. OUTCOME EVENT   │
+                                            │ response / business│
+                                            │ result / feedback  │
+                                            └─────────┬──────────┘
+                                                      │
+                         ┌────────────────────────────┴──────────────────┐
+                         v                                               v
+                 Experience event                                  Model learning /
+                 and event history                                  Persona refresh
 ```
 
-------------------------------------------------------------------------
-
-## 2. Stage 1 --- EXPERIENCE: Capture What Happened
-
-### 2.1 Purpose
-
-The Experience stage is the data acquisition and event-capture
-foundation of LEO CDP 2.0.
-
-It records interactions and business activities that provide evidence
-about a customer. The objective is to capture a sufficiently complete
-history of customer experiences across online, offline, owned, and
-third-party touchpoints.
-
-The platform should preserve the original event evidence and its
-metadata so that downstream components can interpret it reliably.
-
-### 2.2 Data sources and capabilities
-
-  -----------------------------------------------------------------------
-  Source / capability     Description             Example data
-  ----------------------- ----------------------- -----------------------
-  Customer 360            Unified customer        Customer ID, profile
-                          records and identifiers attributes, contact
-                                                  information
-
-  Events & Behavior       Digital and physical    Page view, product
-                          interaction events      view, search, click,
-                                                  app open
-
-  Transactions            Commercial and service  POS purchase, eCommerce
-                          transactions            order, invoice, service
-                                                  booking
-
-  Conversations           Customer communications Chat, call, email,
-                          and service             support conversation
-                          interactions            
-
-  CRM                     Sales, service, and     Lead, opportunity,
-                          relationship data       case, account, sales
-                                                  activity
-
-  Social & Marketing      Marketing and social    Ad interaction,
-                          engagement              campaign response,
-                                                  social engagement
-
-  Third-party sources     External data that is   Partner data,
-                          permitted and relevant  enrichment feeds,
-                                                  marketplace events
-  -----------------------------------------------------------------------
-
-### 2.3 Step-by-step workflow
-
-**Step 1. Connect data sources**
-
-Connect websites, mobile applications, POS, eCommerce, CRM, call
-centers, messaging channels, social platforms, advertising systems, and
-approved third-party sources through APIs, SDKs, connectors, files, or
-streaming integrations.
-
-**Step 2. Capture customer and anonymous activity**
-
-Collect identified customer activity and anonymous visitor activity.
-Maintain anonymous identifiers where identity is not yet known. Do not
-assume that every event can immediately be assigned to a known person.
-
-**Step 3. Standardize event structure**
-
-Normalize source-specific payloads into a common event contract. Typical
-fields include:
-
--   `event_id`
--   `event_type`
--   `event_timestamp`
--   `tenant_id`
--   `customer_id` or anonymous visitor identifier
--   `source` and `channel`
--   `session_id`
--   `product_id` or relevant business entity
--   `transaction_id`, where applicable
--   `event_properties`
--   consent and processing metadata, where applicable
-
-**Step 4. Validate and enrich events**
-
-Validate schema, required fields, timestamps, source identity, tenant
-boundaries, and data quality. Enrich events with permitted reference
-data such as product catalog, store, campaign, channel, or geographic
-metadata.
-
-**Step 5. Resolve identity where evidence supports it**
-
-Associate anonymous and known identifiers using deterministic or
-approved probabilistic identity-resolution rules. Preserve identity-link
-evidence and confidence. Avoid merging records solely because of weak or
-ambiguous signals.
-
-**Step 6. Store the experience evidence**
-
-Persist raw source evidence and normalized events in the appropriate
-storage layers. Maintain lineage so that downstream results can be
-traced to their originating data.
-
-### 2.4 Output
-
--   Unified customer and visitor identifiers.
--   Standardized event stream.
--   Transaction and interaction history.
--   Conversation and engagement records.
--   Source metadata, timestamps, consent status, and lineage.
--   Evidence available for analytical processing and real-time context
-    assembly.
-
-### 2.5 Stage completion criteria
-
-The Experience stage is operational when events are captured, validated,
-attributable where possible, tenant-isolated, timestamped, and traceable
-to their sources.
-
-------------------------------------------------------------------------
-
-## 3. Stage 2 --- LEARNED MODEL: What Have We Learned?
-
-### 3.1 Purpose
-
-The Learned Model stage transforms accumulated experience data into
-reusable analytical knowledge.
-
-It identifies patterns, estimates customer and business metrics, and
-produces descriptive, predictive, and behavioral signals. These models
-provide evidence for the Dynamic Persona and later decision-making
-stages.
-
-A learned model is not the customer's current context. It is the
-accumulated knowledge derived from historical and observed data.
-
-### 3.2 Core capabilities
-
-  -----------------------------------------------------------------------
-  Capability              Description             Example output
-  ----------------------- ----------------------- -----------------------
-  Analytics & BI          Descriptive analysis    Revenue, cohort,
-                          and business reporting  channel, and product
-                                                  insights
-
-  RFM & CLV               Customer value and      Recency, frequency,
-                          lifecycle measurement   monetary value,
-                                                  predicted lifetime
-                                                  value
-
-  Churn Prediction        Estimate the likelihood Churn probability and
-                          of customer inactivity  risk band
-                          or attrition            
-
-  Lead Scoring            Estimate lead quality   Lead score,
-                          and sales opportunity   qualification level
-
-  Behavioral Patterns     Discover recurring      Journey patterns,
-                          behavioral sequences    affinity, engagement
-                                                  patterns
-
-  Segmentation            Group customers using   Value-based,
-                          shared characteristics  behavioral, lifecycle
-                          or model outputs        segments
-
-  Trend & Forecast        Estimate future         Demand, revenue,
-                          business and customer   retention, and
-                          trends                  engagement forecasts
-  -----------------------------------------------------------------------
-
-### 3.3 Step-by-step workflow
-
-**Step 1. Prepare analytical datasets**
-
-Select validated customer, event, transaction, conversation, campaign,
-and product data from the Experience stage. Apply data-quality rules and
-define the analytical grain, such as customer, session, transaction,
-product, or time period.
-
-**Step 2. Build customer and business features**
-
-Calculate reusable features, for example:
-
--   Last interaction date.
--   Purchase frequency and average order value.
--   Total spend and customer lifetime value.
--   Product and category affinity.
--   Channel engagement.
--   Service and complaint frequency.
--   Campaign response history.
--   Recency and frequency of key behaviors.
-
-**Step 3. Calculate descriptive metrics**
-
-Generate dashboards and metrics that explain what has happened. Examples
-include revenue by segment, repeat purchase rate, conversion funnel,
-customer cohorts, and channel contribution.
-
-**Step 4. Run predictive models**
-
-Apply suitable statistical or machine-learning models to estimate
-outcomes such as churn risk, conversion propensity, lead quality,
-demand, or customer lifetime value. Record model version, feature
-definitions, prediction time, and confidence or calibration information
-where available.
-
-**Step 5. Discover behavioral patterns**
-
-Identify sequences, affinities, lifecycle transitions, and repeated
-interaction patterns. For example, a customer may repeatedly view a
-product category, compare alternatives, and then purchase after
-receiving a service consultation.
-
-**Step 6. Generate or refresh segments**
-
-Translate analytical features and model outputs into usable audience
-groups. Segments may be rule-based, model-based, or hybrid. Record the
-segment definition and refresh policy.
-
-**Step 7. Publish learned signals**
-
-Publish approved metrics, predictions, behavioral patterns, and segment
-memberships for use by the Dynamic Persona, Perception, and
-Interpretation stages.
-
-### 3.4 Output
-
--   Customer and business analytical features.
--   RFM and CLV metrics.
--   Churn and conversion propensity scores.
--   Lead scores.
--   Behavioral patterns and affinities.
--   Customer segments.
--   Trends and forecasts.
--   Model metadata, versioning, and confidence information.
-
-### 3.5 Important distinction
-
-Historical learning provides evidence, not certainty. A churn score is
-an estimate, not proof that a customer intends to leave. A segment is a
-useful analytical grouping, not a permanent definition of a person.
-
-------------------------------------------------------------------------
-
-## 4. Stage 3 --- KERNEL / LENS: How Do We See the Customer?
-
-### 4.1 Purpose
-
-Kernel / Lens is the customer-modeling layer that determines how LEO CDP
-represents and interprets an individual customer.
-
-Its central construct is **Dynamic Persona**: an evolving representation
-of customer characteristics, preferences, motivations, needs, and state,
-derived from observed evidence and learned models.
-
-The Lens is not intended to be a static demographic persona. It changes
-as new evidence becomes available.
-
-### 4.2 Dynamic Persona dimensions
-
-The diagram identifies the following dimensions:
-
-  -----------------------------------------------------------------------
-  Dimension               Description             Example
-  ----------------------- ----------------------- -----------------------
-  Interests               Topics, products, or    Interested in
-                          categories that attract motorcycle maintenance
-                          the customer            
-
-  Intent                  The goal the customer   Looking for a
-                          may be pursuing         replacement part
-
-  Values                  Preferences or          Reliability, safety,
-                          priorities that         convenience
-                          influence choices       
-
-  Needs                   Problems or             Needs a nearby service
-                          requirements that may   appointment
-                          need to be addressed    
-
-  State                   Evolving customer or    New customer, active,
-                          lifecycle state         at-risk, dormant
-
-  Confidence              Confidence in the       High confidence from
-                          evidence or inferred    repeated verified
-                          persona attributes      behavior
-  -----------------------------------------------------------------------
-
-### 4.3 Step-by-step workflow
-
-**Step 1. Initialize the Dynamic Persona**
-
-Create a persona state for a resolved customer identity. Populate it
-with available profile attributes, historical behavior, transactions,
-CRM information, and approved learned-model outputs.
-
-**Step 2. Map evidence to persona dimensions**
-
-Map observed evidence to relevant dimensions such as interests, intent,
-values, needs, and state. Keep observed facts separate from inferred
-attributes.
-
-**Step 3. Estimate attribute confidence**
-
-Assign confidence or evidence strength to inferred attributes.
-Confidence should reflect evidence quality, recency, consistency, and
-the reliability of the inference method.
-
-**Step 4. Apply temporal relevance**
-
-Account for the fact that customer preferences and intent can change.
-Use timestamps, decay rules, lifecycle transitions, or explicit
-expiration policies where appropriate. A customer's old interest should
-not automatically be treated as current intent.
-
-**Step 5. Reconcile conflicting evidence**
-
-When new evidence conflicts with previous assumptions, update the
-persona according to defined evidence precedence and confidence rules.
-Preserve provenance and, where necessary, competing hypotheses.
-
-**Step 6. Update the persona state**
-
-Produce a new version of the Dynamic Persona. Retain enough history to
-understand how and why important attributes changed.
-
-**Step 7. Publish the customer lens**
-
-Make the current, governed persona representation available to the
-Perception and Interpretation stages, subject to access controls and
-permitted use.
-
-### 4.4 Output
-
--   Dynamic Persona state.
--   Interests, intent, values, needs, and lifecycle state.
--   Confidence and evidence references.
--   Attribute timestamps and freshness.
--   Persona history and change reasons.
-
-### 4.5 Persona as context for AI agents
-
-The Dynamic Persona provides a structured customer lens for AI agents.
-It helps an agent understand relevant customer history and likely needs
-without treating a generated narrative as unquestionable truth.
-
-Agents should receive only the context necessary for their assigned
-task, with provenance, confidence, consent, and policy constraints
-preserved.
-
-------------------------------------------------------------------------
-
-## 5. Stage 4 --- PERCEPTION: What Is Happening Now?
-
-### 5.1 Purpose
-
-Perception assembles the customer's current situation by combining the
-Dynamic Persona with fresh signals and relevant situational information.
-
-It answers: **What is happening with this customer now, in this channel,
-at this moment?**
-
-The Perception stage differs from the Learned Model stage. Learned Model
-captures knowledge from accumulated experience; Perception assembles a
-current, time-sensitive view for a specific decision or interaction.
-
-### 5.2 Core context dimensions
-
-  -----------------------------------------------------------------------
-  Context dimension       Description             Example
-  ----------------------- ----------------------- -----------------------
-  Current Context         Current customer state  Active customer with an
-                          relevant to the         open service request
-                          interaction             
-
-  Real-time Signals       Recent events and       Just searched for a
-                          behavior                service center
-
-  Channel Context         Current touchpoint and  Mobile app, website,
-                          channel conditions      store, email,
-                                                  advertisement
-
-  Situation               Lifecycle or journey    Comparing products
-                          situation               before purchase
-
-  Environment             External or             Device, approximate
-                          device-related context  location, local time
-
-  In-the-moment Needs     Immediate intent or     Wants to book a service
-                          motivation              appointment
-  -----------------------------------------------------------------------
-
-### 5.3 Step-by-step workflow
-
-**Step 1. Receive a context trigger**
-
-A trigger may be a page view, app event, product search, transaction,
-customer-service interaction, campaign response, agent request, or
-scheduled business process.
-
-**Step 2. Identify the customer or visitor**
-
-Resolve the event to a known customer where evidence supports it.
-Otherwise, create or use an anonymous context and avoid assuming an
-identity.
-
-**Step 3. Retrieve the relevant Dynamic Persona**
-
-Load the latest valid persona state and relevant historical facts. Apply
-freshness and access rules.
-
-**Step 4. Collect recent signals**
-
-Retrieve recent events, transactions, conversations, service status,
-campaign interactions, and other signals relevant to the current
-trigger.
-
-**Step 5. Add channel and situation context**
-
-Determine the current channel, session, journey stage, interaction type,
-and relevant environment attributes. Use location or device data only
-where available, permitted, and necessary.
-
-**Step 6. Infer immediate needs cautiously**
-
-Estimate the customer's in-the-moment need using the current signals and
-persona. Distinguish direct evidence, such as an explicit search query,
-from inferred intent.
-
-**Step 7. Assemble a Context 360 snapshot**
-
-Create a time-stamped context object for the decision process. Include
-source references, freshness, confidence, and relevant restrictions.
-
-**Step 8. Publish the context**
-
-Provide the context snapshot to Interpretation or the requesting AI
-agent. The snapshot should be reproducible enough to explain which
-evidence was available when the decision was made.
-
-### 5.4 Output
-
--   Current customer context.
--   Recent real-time signals.
--   Channel and journey context.
--   Situation and environment attributes.
--   Estimated in-the-moment needs.
--   Time-stamped Context 360 snapshot with evidence and confidence.
-
-------------------------------------------------------------------------
-
-## 6. Stage 5 --- INTERPRETATION: What Does It Mean?
-
-### 6.1 Purpose
-
-Interpretation is the decision-intelligence layer of LEO CDP 2.0.
-
-It evaluates the assembled context against business objectives, decision
-policies, customer experience requirements, and operational constraints.
-It determines what the organization should do next and why.
-
-The output is not merely a prediction. It is a decision recommendation,
-supported by evidence and bounded by policy.
-
-### 6.2 Core capabilities
-
-  -----------------------------------------------------------------------
-  Capability                          Description
-  ----------------------------------- -----------------------------------
-  Decision Intelligence               Combine AI reasoning, deterministic
-                                      rules, scores, and business
-                                      constraints
-
-  Contextual Analysis                 Evaluate multiple signals together
-                                      instead of interpreting events in
-                                      isolation
-
-  Next Best Action                    Select an appropriate next action
-                                      for the customer and business
-                                      situation
-
-  Explainable Decision                Record the reasons, evidence, and
-                                      relevant policy behind the decision
-
-  Business Goals                      Optimize against defined objectives
-                                      such as revenue, retention, and LTV
-
-  Guardrails & Policy                 Enforce consent, privacy, brand
-                                      safety, compliance, frequency
-                                      limits, and business rules
-  -----------------------------------------------------------------------
-
-### 6.3 Step-by-step workflow
-
-**Step 1. Receive the Context 360 snapshot**
-
-Load the context produced by Perception, including persona state, recent
-signals, channel, situation, and evidence metadata.
-
-**Step 2. Define the decision request**
-
-Determine what decision is required. Examples:
-
--   Which content should be shown?
--   Should a campaign be triggered?
--   Which product or service should be recommended?
--   Should a sales or service agent follow up?
--   Should an AI agent perform a permitted task?
-
-**Step 3. Evaluate business objectives**
-
-Identify the applicable objective and its priority. Examples include
-conversion, retention, customer satisfaction, revenue, CLV, service
-resolution, or cost efficiency.
-
-**Step 4. Evaluate customer relevance**
-
-Assess whether a candidate action is relevant to the customer's current
-context and needs. Do not use a high propensity score as the only reason
-to contact a customer.
-
-**Step 5. Apply guardrails and policies**
-
-Check consent and communication permissions, channel eligibility,
-frequency caps, suppression lists, product availability, pricing rules,
-brand safety, privacy requirements, and other applicable policies.
-
-**Step 6. Generate candidate actions**
-
-Create a set of possible actions. These may include showing content,
-recommending a product, sending a message, offering a service, creating
-a task for a human team, or asking an AI agent to perform a bounded
-operation.
-
-**Step 7. Score and rank candidate actions**
-
-Evaluate candidates using relevance, expected business value, customer
-impact, confidence, cost, risk, and policy eligibility. The scoring
-method should be explicit and versioned.
-
-**Step 8. Select the Next Best Action**
-
-Choose the best eligible action. If no action meets the required
-confidence or policy threshold, choose a safe fallback such as doing
-nothing, requesting more information, or routing to a human.
-
-**Step 9. Generate an explanation**
-
-Record why the action was selected, which evidence contributed, which
-objective was optimized, what constraints were checked, and which
-alternatives were rejected where useful.
-
-**Step 10. Create a decision record**
-
-Persist the decision with identifiers for the context snapshot, model
-and rule versions, candidate actions, selected action, explanation,
-timestamp, and policy outcome.
-
-### 6.4 Output
-
--   Decision recommendation.
--   Next Best Action.
--   Candidate ranking and eligibility.
--   Explanation and evidence references.
--   Policy and guardrail evaluation.
--   Decision record ready for activation.
-
-### 6.5 Decision architecture principle
-
-Use AI reasoning where interpretation of complex context is valuable,
-but retain deterministic validation for critical constraints and
-executable business rules. AI-generated recommendations must not bypass
-consent, access control, compliance, or other mandatory guardrails.
-
-------------------------------------------------------------------------
-
-## 7. Stage 6 --- ACTION: What Should We Do?
-
-### 7.1 Purpose
-
-Action converts an approved decision into an executable customer or
-business interaction.
-
-The activation layer delivers the selected action through the
-appropriate channel or operational workflow. It must track whether the
-action was accepted, executed, delivered, and observed.
-
-### 7.2 Core capabilities
-
-  -----------------------------------------------------------------------
-  Capability              Description             Example
-  ----------------------- ----------------------- -----------------------
-  Personalization         Adapt content and       Personalized website or
-                          experience to context   app content
-
-  Campaigns               Orchestrate outbound    Email, in-app, SMS, ads
-                          communication           
-
-  Recommendations         Present relevant        Product or service
-                          products, services, or  recommendation
-                          offers                  
-
-  AI Agents               Execute bounded         Create a service
-                          autonomous or assisted  follow-up task
-                          tasks                   
-
-  Omnichannel Activation  Coordinate actions      Web, app, store, social
-                          across touchpoints      
-
-  Workflow Automation     Trigger and orchestrate Route a lead, notify a
-                          operational processes   team, schedule
-                                                  follow-up
-  -----------------------------------------------------------------------
-
-### 7.3 Step-by-step workflow
-
-**Step 1. Receive an approved decision**
-
-The activation service receives the decision record and validates its
-status, expiry, target identity, channel, and policy result.
-
-**Step 2. Select the execution channel**
-
-Choose the channel based on the decision, customer preferences, consent,
-availability, and channel-specific rules.
-
-**Step 3. Resolve content and offer**
-
-Select or generate the content, product, service, or offer required by
-the decision. Validate catalog status, price, inventory, eligibility,
-and content approval where applicable.
-
-**Step 4. Prepare the action payload**
-
-Create a channel-specific payload with the minimum required customer and
-decision context. Apply template, localization, personalization, and
-tracking requirements.
-
-**Step 5. Run final execution checks**
-
-Re-check time-sensitive conditions such as consent, frequency caps,
-suppression status, offer validity, and channel availability immediately
-before execution.
-
-**Step 6. Execute the action**
-
-Perform the selected action through the appropriate connector, channel
-API, application interface, or workflow engine.
-
-**Step 7. Handle execution outcomes**
-
-Capture success, failure, rejection, timeout, delivery status, and retry
-status. Use idempotency controls to avoid duplicate actions when retries
-occur.
-
-**Step 8. Record action telemetry**
-
-Persist action ID, decision ID, channel, execution time, payload
-reference, status, and relevant delivery or interaction metadata.
-
-**Step 9. Trigger downstream workflows when needed**
-
-For example, create a CRM task, notify a sales representative, assign a
-service case, or initiate a follow-up workflow. Human approval should be
-required for actions that exceed the agent's authorized scope.
-
-### 7.4 Output
-
--   Executed or attempted action.
--   Channel and delivery status.
--   Action telemetry and correlation identifiers.
--   Workflow and AI-agent execution records.
--   Human handoff or exception records, where applicable.
-
-------------------------------------------------------------------------
-
-## 8. Stage 7 --- NEW EXPERIENCE: What Happened Next?
-
-### 8.1 Purpose
-
-New Experience captures the customer's response and the business outcome
-after an action has been executed.
-
-This stage closes the loop. It converts activation results into new
-evidence that can be processed by Experience, used to refresh the
-Learned Model, and applied to the Dynamic Persona.
-
-### 8.2 Outcome signals
-
-  -----------------------------------------------------------------------
-  Signal                  Description             Example
-  ----------------------- ----------------------- -----------------------
-  Customer Response       Direct response to an   Click, view, reply
-                          interaction             
-
-  Conversion              Commercial outcome      Purchase, booking,
-                                                  completed sale
-
-  Feedback                Explicit customer       Rating, review, NPS
-                          feedback                
-
-  Satisfaction            Experience outcome      CSAT, service feedback
-
-  Retention / Churn       Relationship outcome    Repeat purchase,
-                                                  inactivity,
-                                                  cancellation
-
-  New Behavioral Data     Subsequent behavior     New search, visit,
-                                                  product view,
-                                                  transaction
-  -----------------------------------------------------------------------
-
-### 8.3 Step-by-step workflow
-
-**Step 1. Collect response signals**
-
-Capture clicks, impressions, views, replies, opens, purchases, bookings,
-service interactions, and other observable responses.
-
-**Step 2. Collect business outcomes**
-
-Connect campaign and decision activity to downstream outcomes such as
-sales, revenue, service resolution, retention, and customer value.
-
-**Step 3. Correlate outcomes with decisions and actions**
-
-Use decision ID, action ID, campaign ID, customer or visitor ID, and
-event timestamps to connect the outcome to the interaction that preceded
-it. Account for attribution windows and avoid claiming causality from
-correlation alone.
-
-**Step 4. Capture feedback and satisfaction**
-
-Ingest ratings, reviews, survey answers, NPS, CSAT, complaints, and
-qualitative feedback where available and permitted.
-
-**Step 5. Normalize outcome events**
-
-Transform response and outcome data into the common event structure used
-by the Experience stage.
-
-**Step 6. Feed new evidence into the platform**
-
-Send the resulting events to Experience so that they become part of the
-customer's ongoing history.
-
-**Step 7. Update customer state and learning inputs**
-
-Make relevant outcomes available for persona updates, feature
-recalculation, model evaluation, segment refresh, and future decision
-analysis.
-
-**Step 8. Evaluate performance**
-
-Compare observed outcomes with the intended objective. Measure
-conversion, incremental lift where a valid experiment exists, revenue,
-retention, satisfaction, action cost, and operational reliability.
-
-### 8.4 Output
-
--   Response and engagement events.
--   Conversion and revenue outcomes.
--   Feedback and satisfaction signals.
--   Retention and churn observations.
--   New behavioral evidence.
--   Model evaluation and decision-performance data.
-
-------------------------------------------------------------------------
-
-## 9. Continuous Learning Loop
-
-### 9.1 Purpose
-
-The Continuous Learning Loop ensures that LEO CDP 2.0 improves as it
-observes more customer experiences and action outcomes.
-
-Each new experience may change the customer's current context.
-Accumulated evidence may also change the learned models, Dynamic
-Persona, decision logic, and activation strategy.
-
-### 9.2 Two complementary update cycles
-
-**A. Real-time context update**
-
-``` text
-New customer event
-    → Update recent signals
-    → Refresh current context
-    → Re-evaluate decision if required
-    → Activate an eligible response
+**Important graph detail:** Real-time Perception can consume Experience events directly; it does not need to wait for batch Learned Model or a full Persona rebuild. Learned signals enrich Persona and Interpretation asynchronously. The workflow therefore has both a low-latency path and an accumulated-learning path.
+
+### 1.1 Two execution planes
+
+| Plane | Purpose | Typical processing | Latency target |
+|---|---|---|---|
+| Real-time decision plane | Respond to a current customer interaction | Event stream → signal lookup → persona lookup → context → decision → activation | Defined per use case; typically sub-second to a few seconds |
+| Learning and analytics plane | Build durable knowledge from accumulated evidence | Lakehouse / warehouse → features → models → segments → persona refresh | Minutes, hours, or scheduled model cycles |
+
+Do not force every source event through a model-training workflow before responding to a real-time interaction. Conversely, do not use a single transient event as sufficient evidence to retrain a model.
+
+---
+
+## 2. Contract envelope and naming conventions
+
+All phase messages use a CloudEvents-compatible JSON envelope. Each stage's schema validates the entire envelope and its `data` object.
+
+### 2.1 Common envelope
+
+```json
+{
+  "specversion": "1.0",
+  "id": "globally-unique-message-id",
+  "source": "urn:leocdp:service:producer-name",
+  "type": "com.leocdp.experience.event.v2",
+  "subject": "customer:CUSTOMER-123",
+  "time": "2026-12-03T08:30:15Z",
+  "datacontenttype": "application/json",
+  "dataschema": "urn:leocdp:schema:v2:experience-event",
+  "tenantid": "tenant-a",
+  "correlationid": "journey-or-request-id",
+  "causationid": "upstream-message-id",
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "producer": "ingestion-api",
+  "data": {}
+}
 ```
 
-This cycle supports time-sensitive interactions.
+| Attribute | Required | Meaning / rule |
+|---|---:|---|
+| `specversion` | Yes | CloudEvents envelope version; currently `1.0` in this contract set |
+| `id` | Yes | Unique message ID; use UUID/ULID or another collision-resistant ID |
+| `source` | Yes | Stable producer identity, represented as a URI-reference |
+| `type` | Yes | Contract event type, e.g. `com.leocdp.decision.record.v2` |
+| `subject` | Recommended | Stable subject reference such as `customer:C123`; never put raw email/phone here |
+| `time` | Yes | Business occurrence time, not ingestion time |
+| `datacontenttype` | Yes | `application/json` |
+| `dataschema` | Yes | Contract `$id` / schema identifier |
+| `tenantid` | Yes | Tenant boundary; validate against authenticated producer identity |
+| `correlationid` | Recommended | Groups the journey/request across services |
+| `causationid` | Recommended | ID of the direct upstream message that caused this one |
+| `traceparent` | Optional | W3C trace context for distributed tracing |
+| `producer` | Recommended | Service name and, operationally, deploy/version metadata |
+| `data` | Yes | Phase-specific contract payload |
 
-**B. Accumulated learning update**
+**Transport rule:** when serializing the complete CloudEvents JSON event, use the CloudEvents JSON media type `application/cloudevents+json` at the transport layer; `datacontenttype=application/json` describes the inner `data` payload.
 
-``` text
-New events and outcomes
-    → Data quality and feature processing
-    → Model evaluation / retraining
-    → Segment and score refresh
-    → Dynamic Persona update
-    → Decision policy and strategy improvement
+**Timestamp rule:** `time` represents when the business event or state transition occurred. Each data payload can also carry `ingested_at`, `generated_at`, `decisioned_at`, `executed_at`, or `observed_at`. Do not overwrite event time with processing time.
+
+**Identifier rule:** IDs are opaque strings. Consumers must not parse business meaning from a UUID/ULID. Keep `tenantid` separate from `subject_id`; never infer tenant from a customer ID.
+
+### 2.2 Contract inventory
+
+| Phase | Contract | Event type | Example topic / stream |
+|---|---|---|---|
+| 1. Experience | `experience-event` | `com.leocdp.experience.event.v2` | `leocdp.v2.experience.events` |
+| 2. Learned Model | `learned-signal` | `com.leocdp.learned.signal.v2` | `leocdp.v2.learned.signals` |
+| 3. Kernel / Lens | `persona-state` | `com.leocdp.persona.state.v2` | `leocdp.v2.persona.states` |
+| 4. Perception | `context-snapshot` | `com.leocdp.context.snapshot.v2` | `leocdp.v2.context.snapshots` |
+| 5. Interpretation | `decision-record` | `com.leocdp.decision.record.v2` | `leocdp.v2.decision.records` |
+| 6. Action | `action-command`, `action-result` | `com.leocdp.action.command.v2`, `com.leocdp.action.result.v2` | `leocdp.v2.action.commands`, `leocdp.v2.action.results` |
+| 7. New Experience | `experience-outcome` | `com.leocdp.experience.outcome.v2` | `leocdp.v2.experience.outcomes` |
+
+The topic names are recommendations. For a smaller deployment, some contracts can share a physical topic and be routed by `type`; retain separate logical contracts regardless.
+
+---
+
+## 3. Phase 1 — EXPERIENCE: canonical event ingestion
+
+### 3.1 Responsibility
+
+Receive events from web/mobile SDKs, POS, eCommerce, CRM, contact center, marketing systems, social platforms, partner APIs, and batch imports. Normalize source-specific formats into a stable canonical event while retaining the original source reference.
+
+### 3.2 Contract
+
+**Schema:** `schemas/01-experience-event.schema.json`  
+**Example:** `examples/01-experience-event.example.json`
+
+Core payload fields:
+
+- `event_type`: normalized business event name, e.g. `product.view`, `order.completed`, `service.center.search`.
+- `event_category`: controlled category used for routing and analytics.
+- `subject`: known customer, lead, account, or anonymous visitor reference.
+- `identifiers`: identity evidence; values are sensitive and should be tokenized or protected at rest.
+- `channel` and `source_system`: origin and acquisition mode.
+- `event_properties`: event-specific attributes, namespaced by domain where possible.
+- `commerce` and `context`: optional typed extensions for common high-value fields.
+- `consent`: snapshot/reference of applicable permission at collection time.
+- `processing`: ingestion time, schema status, identity-resolution status, and quality flags.
+
+### 3.3 Pipeline steps
+
+1. **Source adapter:** receive SDK/API/webhook/CDC/file payload and authenticate the source.
+2. **Tenant resolution:** derive tenant from credentials/configuration, not from untrusted payload alone.
+3. **Raw landing:** store immutable source payload with source URI, checksum, and received time.
+4. **Normalization:** map source names and fields to canonical `event_type`, `channel`, `source_system`, and typed properties.
+5. **Identity resolution:** attach `subject` only when deterministic or approved probabilistic evidence meets threshold; otherwise preserve anonymous identity.
+6. **Consent and purpose tagging:** attach permission evidence for collection and intended processing.
+7. **Validation:** validate JSON Schema and semantic rules; route invalid events to quarantine/DLQ with a machine-readable error.
+8. **Deduplication:** use source event ID or a deterministic idempotency key; retain dedupe decision.
+9. **Publish:** write canonical event to stream and durable lake storage.
+
+### 3.4 Semantic validation beyond JSON Schema
+
+- `time` must not be implausibly far in the future; late-arriving events are accepted under a defined lateness policy.
+- `tenantid` must match authenticated source configuration.
+- `subject.subject_type=anonymous_visitor` should not require a `profile_id`.
+- A `commerce.value` must be accompanied by a valid currency where monetary values are present.
+- `identity_confidence` is meaningful only when identity resolution was attempted.
+- A consent status of `denied`, `withdrawn`, or `unknown` must restrict downstream purposes according to the organization's policy.
+- `event_properties` is flexible by design, but source-specific schemas should validate it before canonical mapping.
+
+### 3.5 Storage and routing
+
+- Raw: immutable source payload, partitioned by ingestion date and tenant.
+- Canonical event stream: low-latency consumers for Perception and event-driven workflows.
+- Curated event store: normalized records for historical analytics and feature computation.
+- Suggested partition key: `tenantid + subject.subject_id` where per-subject ordering is required. Avoid partitioning only by tenant if a tenant is very large, and monitor hot keys.
+
+---
+
+## 4. Phase 2 — LEARNED MODEL: feature and model signal production
+
+### 4.1 Responsibility
+
+Convert event history into reusable metrics, features, predictions, segments, affinities, behavioral patterns, and forecasts. This is the accumulated-learning path, not the real-time context assembler.
+
+### 4.2 Contract
+
+**Schema:** `schemas/02-learned-signal.schema.json`  
+**Example:** `examples/02-learned-signal.example.json`
+
+A signal contains:
+
+- `signal_type` and `signal_name`: what is being published.
+- `value`: output value; scalar or structured value depending on signal type.
+- `score` and `score_semantics`: optional numeric score with explicit interpretation.
+- `confidence`: confidence in the signal, not necessarily a calibrated probability.
+- `model`: model ID/version and feature-set version when a model is involved.
+- `observation_window`: the data window used to calculate the signal.
+- `evidence`: references to input events, records, or other signals.
+- `valid_until`: optional expiry for time-sensitive predictions.
+
+### 4.3 Signal examples
+
+| Signal type | `signal_name` example | Value example | Producer |
+|---|---|---|---|
+| Metric | `rfm.recency_days` | `12` | Feature pipeline |
+| Feature | `purchase_frequency_90d` | `4` | Feature pipeline |
+| Prediction | `churn_probability_30d` | `0.74` | Churn model |
+| Segment membership | `segment.lifecycle` | `active_high_value` | Segmentation engine |
+| Behavior pattern | `journey.pattern` | `{ "steps": [...] }` | Pattern discovery |
+| Forecast | `clv.predicted_12m` | `12500000` | CLV model |
+
+### 4.4 Pipeline steps
+
+1. Read canonical experience events and trusted reference data.
+2. Apply event-time windows and late-event handling.
+3. Build feature vectors at a documented grain and as-of time.
+4. Calculate descriptive features and business metrics.
+5. Execute model inference and segmentation jobs.
+6. Emit one signal record per subject/signal/version or a documented batch artifact reference for large outputs.
+7. Include model/feature-set version, observation window, confidence, and evidence references.
+8. Monitor model quality, feature freshness, drift, and output distributions.
+9. Publish updates to the signal stream and feature store; write reproducible outputs to the analytical store.
+
+### 4.5 Semantic controls
+
+- A probability must be in `[0,1]` and labelled with `score_semantics=probability`.
+- A raw or normalized score must not be presented as a probability.
+- The `observation_window.start` must be earlier than or equal to `end`.
+- The model version and feature-set version must be resolvable in a model registry.
+- Prediction timestamps and expiry must be explicit for decisions that depend on freshness.
+- Evidence references must be reproducible; do not embed huge source event arrays in the signal.
+
+---
+
+## 5. Phase 3 — KERNEL / LENS: Dynamic Persona state management
+
+### 5.1 Responsibility
+
+Maintain a versioned customer state built from verified profile facts, declared preferences, observed behavior, and model inferences. Dynamic Persona is an evidence-backed representation, not a free-form LLM-generated biography.
+
+### 5.2 Contract
+
+**Schema:** `schemas/03-persona-state.schema.json`  
+**Example:** `examples/03-persona-state.example.json`
+
+Each attribute must carry:
+
+- `dimension`: interests, intent, values, needs, state, preferences, affinity, risk, lifecycle, or other.
+- `key` and `value`: a typed attribute.
+- `epistemic_status`: `observed`, `declared`, `inferred`, or `predicted`.
+- `confidence`: numeric confidence from 0 to 1.
+- `evidence`: one or more references supporting the attribute.
+- `updated_at`, optional validity dates, and optional decay half-life.
+- `sensitivity`: classification used by access control and purpose policy.
+
+### 5.3 Update algorithm
+
+1. Consume relevant new events and learned signals.
+2. Resolve the affected customer subject and load the latest persona version.
+3. Map each evidence item to one or more persona dimensions.
+4. Determine epistemic status: explicit customer declaration, direct observation, inference, or prediction.
+5. Calculate confidence with documented source reliability and temporal decay rules.
+6. Reconcile contradictory evidence using precedence rules; do not silently erase conflict.
+7. Expire or downgrade stale hypotheses.
+8. Emit a new immutable persona version with `previous_persona_version` and `change_reason`.
+9. Update the current persona projection using compare-and-swap or optimistic concurrency.
+
+### 5.4 Recommended evidence precedence
+
+A possible default precedence, configurable by attribute type:
+
+1. Verified customer declaration or verified operational fact.
+2. High-confidence deterministic observation.
+3. Repeated consistent behavior.
+4. Validated predictive model output.
+5. Single-event inference.
+
+This is not a universal ranking. For example, a customer's current explicit preference may override an old transaction-derived preference. Store the policy version used to reconcile attributes.
+
+### 5.5 Important rule
+
+A predicted intent must never be serialized as an observed fact. If a customer searched for service, the platform may infer service intent; it must not claim that the customer has decided to book a service.
+
+---
+
+## 6. Phase 4 — PERCEPTION: Context 360 assembly
+
+### 6.1 Responsibility
+
+Build a time-bounded context snapshot for a particular trigger, interaction, or decision. Pull together the latest persona state, fresh events, learned signals, channel details, current journey situation, environment, and restrictions.
+
+### 6.2 Contract
+
+**Schema:** `schemas/04-context-snapshot.schema.json`  
+**Example:** `examples/04-context-snapshot.example.json`
+
+The snapshot includes:
+
+- `context_as_of`: the exact point in time represented.
+- `trigger`: event/API/agent/scheduled trigger causing assembly.
+- `channel`: current touchpoint and session.
+- `persona_ref`: exact persona version used.
+- `signals`: selected real-time and learned signals with freshness metadata.
+- `situation`: journey stage and current operational situation.
+- `environment`: optional permitted device, time, and coarse-location attributes.
+- `needs`: explicit or inferred in-the-moment needs with confidence and evidence.
+- `restrictions`: consent, allowed channels, suppressions, and policy tags.
+- `expires_at`: time after which the snapshot must not be used for a new decision.
+
+### 6.3 Context assembly workflow
+
+1. Accept a trigger with tenant and subject context.
+2. Fetch current subject profile and latest valid persona version.
+3. Read the recent event window from the real-time store/stream state.
+4. Fetch relevant learned signals from the feature store or signal cache.
+5. Resolve current channel, session, journey stage, and open service/sales state.
+6. Add optional environment data only if purpose and consent permit it.
+7. Compute immediate needs as explicit/inferred/predicted hypotheses.
+8. Apply source freshness and precedence rules.
+9. Attach evidence references and data-quality warnings.
+10. Set a short context TTL and publish the immutable snapshot.
+
+### 6.4 Context freshness policy
+
+Each signal should have a source-specific freshness SLA. A recent click may expire from the active context in minutes; CLV may remain useful longer; consent must be re-checked at execution time. `expires_at` is a safety limit, not a guarantee that every embedded signal remains fresh until then.
+
+### 6.5 Real-time vs historical context
+
+Perception should not copy the full customer history into every context document. It should include only the relevant window and stable references. Historical evidence can be retrieved by reference when an agent or decision explanation needs it.
+
+---
+
+## 7. Phase 5 — INTERPRETATION: Decision Intelligence and Next Best Action
+
+### 7.1 Responsibility
+
+Evaluate one decision request against a specific Context 360 version, business objectives, candidate actions, and mandatory policies. Produce an explainable decision record. This phase recommends; it does not itself send messages or call external systems.
+
+### 7.2 Contract
+
+**Schema:** `schemas/05-decision-record.schema.json`  
+**Example:** `examples/05-decision-record.example.json`
+
+### 7.3 Decision sequence
+
+1. Validate tenant, caller permissions, and request type.
+2. Load the referenced context snapshot and verify it has not expired.
+3. Resolve the applicable objective hierarchy and business KPI.
+4. Generate candidate actions using rules, models, recommendation services, or bounded LLM reasoning.
+5. Score candidate relevance, expected value, customer impact, risk, confidence, and cost.
+6. Evaluate hard guardrails: consent, legal purpose, suppression, channel eligibility, frequency cap, inventory/offer validity, brand safety, and user permissions.
+7. Remove ineligible candidates before selecting the best candidate.
+8. Select one action, choose `no_action`, or route to `human_review` if confidence/risk thresholds require it.
+9. Generate an explanation using evidence references and reason codes.
+10. Persist the decision record with the context ID/version, model versions, rule-set version, and expiry.
+
+### 7.4 Decision invariants
+
+- `decision_status=selected` requires a non-null `selected_action` and a policy result of `passed`.
+- `decision_status=no_action` requires `selected_action=null` and a reason in the explanation.
+- `decision_status=human_review` requires a human approval workflow before an action command is accepted.
+- Any hard policy failure blocks execution regardless of model score or LLM output.
+- The selected action must exist among eligible candidates.
+- A decision must reference an immutable context snapshot, not a mutable “latest context” pointer.
+
+These are semantic invariants and should be enforced in application/business validation in addition to JSON Schema.
+
+---
+
+## 8. Phase 6 — ACTION: command, orchestration, and result
+
+### 8.1 Responsibility
+
+Turn an approved decision into a command, execute it through an authorized channel adapter or workflow, and publish an action result. Keep command and result separate so command acceptance is not confused with delivery or business success.
+
+### 8.2 Contracts
+
+**Command schema:** `schemas/06a-action-command.schema.json`  
+**Command example:** `examples/06a-action-command.example.json`  
+**Result schema:** `schemas/06b-action-result.schema.json`  
+**Result example:** `examples/06b-action-result.example.json`
+
+### 8.3 Command workflow
+
+1. Consume a decision record with `decision_status=selected`.
+2. Verify the selected action and decision/context references.
+3. Verify caller, service, tenant, and agent permissions.
+4. Re-check current consent, frequency caps, suppressions, expiry, and channel availability immediately before execution.
+5. Require approval when the decision or policy requires it.
+6. Generate an idempotency key; persist command state before calling the external provider.
+7. Execute through channel adapter, CRM connector, workflow engine, or agent tool.
+8. Retry only retryable failures; use bounded attempts and backoff.
+9. Publish action result for accepted, queued, executing, delivered, failed, rejected, cancelled, or expired transitions.
+10. Emit telemetry and correlate later customer responses with `action_id` and `decision_id`.
+
+### 8.4 Idempotency and state machine
+
+Suggested lifecycle:
+
+```text
+CREATED -> VALIDATED -> APPROVED -> QUEUED -> EXECUTING
+                                          |       |
+                                          |       +--> EXECUTED -> DELIVERED
+                                          |       +--> FAILED (retryable / terminal)
+                                          +----------> REJECTED / CANCELLED / EXPIRED
 ```
 
-This cycle improves the platform using a broader evidence base. Model
-retraining should follow governed schedules or defined triggers, with
-validation and controlled deployment.
-
-### 9.3 Learning controls
-
--   Track model, feature, rule, and policy versions.
--   Preserve the evidence and context behind important decisions.
--   Monitor prediction quality and decision outcomes.
--   Detect data drift and changes in customer behavior.
--   Validate model changes before production deployment.
--   Use experiments or holdout groups when measuring incremental impact.
--   Respect consent, purpose limitation, retention, and access policies.
--   Provide rollback paths for models, policies, and workflows.
-
-------------------------------------------------------------------------
-
-## 10. LEO Decision Interface
-
-### 10.1 Purpose
-
-LEO Decision Interface is the user-facing interaction layer for querying
-customer context, understanding insights, and initiating approved
-actions.
-
-It provides a conversational and operational interface over the
-platform's governed data, context, and decision capabilities.
-
-### 10.2 Primary interaction modes
-
-**1. Ask about customers**
-
-Users can ask questions about a customer, segment, journey, transaction
-history, or customer behavior.
-
-Examples: - What is the customer's recent purchase history? - Which
-customers have become inactive? - What are the most common behaviors
-before conversion?
-
-**2. Get insights and explanations**
-
-Users can request analysis, explanations, and decision rationale.
-
-Examples: - Why is this customer classified as at risk? - Which evidence
-supports this recommendation? - What factors contributed to the segment
-change?
-
-**3. Take action with AI agents**
-
-Users can ask an AI agent to perform an authorized task.
-
-Examples: - Prepare a follow-up task for the sales team. - Create a
-campaign audience from an approved segment. - Recommend the next service
-action for this customer.
-
-### 10.3 Interaction workflow
-
-1.  User submits a question or task.
-2.  Interface identifies the intent and required permissions.
-3.  Platform retrieves relevant customer, analytical, and context data.
-4.  Context is assembled with source references and freshness
-    information.
-5.  AI interprets the request and produces an answer, explanation, or
-    proposed action.
-6.  Deterministic validation checks permissions, policies, and action
-    constraints.
-7.  If approval is required, the user reviews and confirms the proposed
-    action.
-8.  The platform executes the permitted action or returns an
-    explanation.
-9.  The interaction and resulting outcome are logged for audit and
-    learning.
-
-### 10.4 Operating principle
-
-The interface should distinguish between **answering**,
-**recommending**, and **executing**. A conversational request must not
-automatically authorize a consequential action. Execution is subject to
-permissions, policy checks, and approval requirements.
-
-------------------------------------------------------------------------
-
-## 11. End-to-End Example: Automotive Service Customer
-
-This example illustrates how the seven stages work together. It is an
-illustrative workflow, not a claim that every capability is already
-implemented.
-
-### Scenario
-
-A customer has previously purchased a motorcycle and has a history of
-service interactions. The customer opens the mobile application,
-searches for maintenance information, and checks nearby service options.
-
-### Step 1 --- Experience
-
-The platform captures:
-
--   App open.
--   Maintenance article view.
--   Service-related search.
--   Service-center page view.
--   Previous purchase and service history.
-
-The events are standardized and associated with the customer if identity
-evidence is sufficient.
-
-### Step 2 --- Learned Model
-
-The platform calculates or retrieves:
-
--   Purchase and service recency.
--   Service frequency.
--   Preferred service channel.
--   Product and service interests.
--   Relevant lifecycle or engagement segment.
-
-A model may estimate service engagement propensity if a validated model
-exists.
-
-### Step 3 --- Kernel / Lens
-
-The Dynamic Persona is updated with evidence-supported attributes:
-
--   Interest: motorcycle maintenance.
--   Intent hypothesis: exploring a service option.
--   Need hypothesis: maintenance information or appointment.
--   State: existing customer.
--   Confidence: based on the strength and consistency of recent
-    evidence.
-
-The platform records that the intent is inferred rather than explicitly
-confirmed.
-
-### Step 4 --- Perception
-
-The current context combines:
-
--   Recent maintenance search.
--   Current mobile-app session.
--   Service-center page view.
--   Customer's relevant service history.
--   Available service-center information, where connected.
-
-The context indicates that the customer may be considering a service
-appointment.
-
-### Step 5 --- Interpretation
-
-The decision engine evaluates candidate actions:
-
--   Show relevant maintenance guidance.
--   Recommend an eligible service center.
--   Offer appointment booking.
--   Do nothing if evidence is insufficient or the customer has opted out
-    of the relevant communication.
-
-It checks channel permission, offer validity, service availability,
-frequency rules, and business priorities before selecting a Next Best
-Action.
-
-### Step 6 --- Action
-
-The platform may:
-
--   Display a personalized service recommendation in the app.
--   Show available appointment options.
--   Send an approved reminder through an eligible channel.
--   Create a service follow-up task if the customer requests assistance.
-
-### Step 7 --- New Experience
-
-The platform captures whether the customer:
-
--   Clicked the recommendation.
--   Viewed service details.
--   Started or completed a booking.
--   Attended the service.
--   Submitted feedback.
-
-These outcomes become new events and can improve future persona updates,
-model evaluation, and decision strategies.
-
-------------------------------------------------------------------------
-
-## 12. Cross-Stage Data Contracts
-
-Each stage should exchange explicit, versioned data contracts rather
-than relying on unstructured assumptions.
-
-  -----------------------------------------------------------------------
-  Contract          Producer          Consumer          Minimum
-                                                        conceptual
-                                                        content
-  ----------------- ----------------- ----------------- -----------------
-  Experience Event  Experience        Learned Model,    Event identity,
-                                      Perception        type, time,
-                                                        subject, source,
-                                                        properties
-
-  Learned Signal    Learned Model     Kernel / Lens,    Feature or score,
-                                      Perception,       value, model
-                                      Interpretation    version,
-                                                        timestamp,
-                                                        confidence
-
-  Dynamic Persona   Kernel / Lens     Perception,       Persona
-                                      Interpretation,   dimensions,
-                                      AI agents         state, evidence,
-                                                        confidence,
-                                                        freshness
-
-  Context Snapshot  Perception        Interpretation,   Current signals,
-                                      Decision          channel,
-                                      Interface         situation, needs,
-                                                        evidence,
-                                                        timestamp
-
-  Decision Record   Interpretation    Action, Decision  Objective,
-                                      Interface         candidates,
-                                                        selected action,
-                                                        explanation,
-                                                        policy result
-
-  Action Record     Action            New Experience,   Action ID,
-                                      analytics         decision ID,
-                                                        channel,
-                                                        execution status,
-                                                        timestamp
-
-  Outcome Event     New Experience    Experience,       Response or
-                                      Learned Model     outcome,
-                                                        correlation IDs,
-                                                        timestamp,
-                                                        attribution
-                                                        metadata
-  -----------------------------------------------------------------------
-
-### 12.1 Common governance metadata
-
-Where applicable, contracts should carry:
-
--   Tenant and subject identifiers.
--   Event or record ID.
--   Schema version.
--   Event time and processing time.
--   Source system and lineage.
--   Consent and purpose metadata.
--   Access classification.
--   Confidence and freshness.
--   Model, rule, or policy version.
--   Correlation identifiers for tracing across stages.
-
-------------------------------------------------------------------------
-
-## 13. Cross-Cutting Platform Requirements
-
-The seven-stage workflow depends on platform-wide capabilities.
-
-### 13.1 Identity and data integrity
-
--   Support known and anonymous identities.
--   Preserve identity-resolution evidence and confidence.
--   Prevent cross-tenant data leakage.
--   Validate schema and data quality.
--   Maintain event lineage and traceability.
-
-### 13.2 Real-time and batch processing
-
--   Support event-driven context updates for time-sensitive use cases.
--   Support batch processing for historical features, analytics, and
-    model training.
--   Define freshness expectations for each signal.
--   Handle late, duplicated, and out-of-order events.
-
-### 13.3 Decision governance
-
--   Version decision policies and business rules.
--   Enforce consent and channel eligibility.
--   Apply frequency caps and suppression rules.
--   Keep decision explanations and audit records.
--   Support human review and approval for sensitive actions.
-
-### 13.4 AI-agent governance
-
--   Give agents scoped tools and least-privilege access.
--   Supply only relevant, authorized context.
--   Validate structured agent outputs before execution.
--   Separate recommendation from execution.
--   Require human approval for high-impact or out-of-scope operations.
--   Log tool calls, decisions, and action outcomes.
-
-### 13.5 Observability and reliability
-
--   Trace events from source to decision and action.
--   Monitor ingestion latency, processing failures, and data freshness.
--   Track decision latency and activation success.
--   Use retries, idempotency, dead-letter handling, and replay where
-    appropriate.
--   Monitor model quality and business outcomes.
-
-### 13.6 Privacy and responsible data use
-
--   Respect consent, legal basis, purpose limitation, and retention
-    requirements.
--   Minimize personal data shared with models and agents.
--   Apply role-based access and audit logging.
--   Support correction and deletion workflows where required.
--   Avoid inferring sensitive attributes unless explicitly permitted and
-    justified.
-
-------------------------------------------------------------------------
-
-## 14. Suggested Operational Metrics
-
-The following are candidate metrics for operating and evaluating the
-workflow. Targets should be defined according to business requirements
-and actual platform capacity.
-
-  -----------------------------------------------------------------------
-  Stage                   Example operational     Example outcome metrics
-                          metrics                 
-  ----------------------- ----------------------- -----------------------
-  Experience              Event ingestion         Customer data coverage
-                          latency, schema-valid   
-                          rate, duplicate rate,   
-                          identity match rate     
-
-  Learned Model           Feature freshness,      Prediction quality,
-                          model execution         segment stability
-                          success, prediction     
-                          latency                 
-
-  Kernel / Lens           Persona update latency, Persona usefulness and
-                          evidence coverage,      stability
-                          confidence distribution 
-
-  Perception              Context assembly        Context relevance
-                          latency, signal         
-                          freshness, context      
-                          completeness            
-
-  Interpretation          Decision latency,       Decision acceptance,
-                          policy evaluation rate, decision quality
-                          explanation coverage    
-
-  Action                  Activation success,     Conversion, revenue,
-                          delivery rate, retry    service completion
-                          rate, execution latency 
-
-  New Experience          Outcome capture         Retention,
-                          latency, correlation    satisfaction,
-                          coverage, feedback      incremental lift
-                          ingestion               
-  -----------------------------------------------------------------------
-
-Do not treat a metric as proof of business impact without a valid
-measurement design. Where possible, use controlled experiments, holdout
-groups, and clearly defined attribution windows.
-
-------------------------------------------------------------------------
-
-## 15. Implementation Sequence for LEO CDP 2.0
-
-A practical implementation can be delivered incrementally.
-
-### Phase 1 --- Data and Identity Foundation
-
--   Connect priority data sources.
--   Define canonical event and customer schemas.
--   Implement ingestion, validation, and lineage.
--   Establish identity resolution and Customer 360.
--   Implement tenant isolation, consent metadata, and access controls.
-
-**Exit condition:** Reliable, traceable customer and event data is
-available to downstream services.
-
-### Phase 2 --- Learned Model and Segmentation
-
--   Build analytical datasets and customer features.
--   Implement RFM and CLV.
--   Deliver BI dashboards and core segmentation.
--   Add selected predictive models such as churn or lead scoring.
--   Establish model versioning and monitoring.
-
-**Exit condition:** Reusable customer features, segments, and learned
-signals are published.
-
-### Phase 3 --- Dynamic Persona and Context 360
-
--   Define the Dynamic Persona schema.
--   Map evidence to interests, intent, values, needs, and state.
--   Add confidence, freshness, and provenance.
--   Implement real-time signal retrieval.
--   Build the Context 360 snapshot service.
-
-**Exit condition:** The platform can assemble an explainable,
-time-stamped customer context.
-
-### Phase 4 --- Decision Intelligence
-
--   Define business objectives and decision requests.
--   Build candidate-action and ranking logic.
--   Implement policy and guardrail evaluation.
--   Generate decision explanations and records.
--   Add safe fallback and human-review paths.
-
-**Exit condition:** The platform can produce governed, explainable Next
-Best Actions.
-
-### Phase 5 --- Activation and AI Agents
-
--   Connect priority activation channels.
--   Implement personalization and recommendation delivery.
--   Integrate campaign and workflow orchestration.
--   Introduce scoped AI agents.
--   Add execution validation, approval, and audit logging.
-
-**Exit condition:** Approved decisions can be executed and tracked
-through selected channels.
-
-### Phase 6 --- Continuous Learning and Optimization
-
--   Capture responses and business outcomes.
--   Correlate outcomes with decisions and actions.
--   Refresh features and Dynamic Persona.
--   Evaluate models and decision strategies.
--   Introduce controlled experiments and optimization.
-
-**Exit condition:** New experiences reliably feed the platform's
-learning and decision-improvement cycles.
-
-------------------------------------------------------------------------
-
-## 16. Key Architectural Principles
-
-1.  **Evidence before inference** --- Preserve observed facts separately
-    from inferred customer attributes.
-2.  **Context before decision** --- Evaluate events in relation to
-    customer state, channel, situation, and business objective.
-3.  **Decision before activation** --- Every consequential action should
-    be linked to an explicit decision or authorized workflow.
-4.  **Policy before execution** --- Consent, permissions, and mandatory
-    guardrails cannot be bypassed by AI reasoning.
-5.  **Explainability by design** --- Retain evidence, model versions,
-    policies, and reasons behind important decisions.
-6.  **Continuous but governed learning** --- New evidence can update
-    context quickly; model and policy changes require validation.
-7.  **Outcome-driven optimization** --- Evaluate actions using customer
-    and business outcomes, not activity volume alone.
-8.  **Human accountability** --- Keep human review for sensitive,
-    high-impact, ambiguous, or out-of-scope actions.
-
-------------------------------------------------------------------------
-
-## 17. Product Definition
-
-**LEO CDP 2.0 is a Context Intelligence & Decision Platform that
-transforms customer experiences into governed context, context into
-explainable decisions, and decisions into personalized actions ---
-continuously learning from every new experience.**
-
-Its operating loop can be summarized as:
-
-``` text
-EXPERIENCE
-  → LEARNED MODEL
-  → KERNEL / LENS
-  → PERCEPTION
-  → INTERPRETATION
-  → ACTION
-  → NEW EXPERIENCE
-  → CONTINUOUS LEARNING
+- Same `idempotency_key` must not create duplicate side effects.
+- A timeout after provider acceptance must be reconciled by provider ID/status query before retrying.
+- `executed` means the adapter completed the operation; `delivered` means the channel/provider confirmed delivery where supported. Neither means the customer converted.
+- Keep raw provider response outside broadly accessible event payloads; publish a sanitized status and reference.
+
+### 8.5 AI Agent execution boundaries
+
+AI agents should receive scoped tools and minimal context. Tool execution must be mediated by the same action-command and policy pipeline. The agent's textual statement “done” is not proof of execution; only an action result from the trusted adapter is authoritative.
+
+---
+
+## 9. Phase 7 — NEW EXPERIENCE: outcome capture and feedback
+
+### 9.1 Responsibility
+
+Capture customer response and business outcomes, correlate them to the decision and action, then feed normalized evidence back to Experience and the learning plane.
+
+### 9.2 Contract
+
+**Schema:** `schemas/07-experience-outcome.schema.json`  
+**Example:** `examples/07-experience-outcome.example.json`
+
+### 9.3 Outcome workflow
+
+1. Capture impression, view, click, reply, purchase, booking, service completion, review, CSAT/NPS, repeat purchase, retention, churn, unsubscribe, or complaint.
+2. Normalize event time, source, channel, and subject.
+3. Correlate to `decision_id`, `action_id`, campaign, journey, and experiment where possible.
+4. Record whether the outcome is directly observed, estimated, or attributed.
+5. Record attribution method and window; do not imply incrementality from last-touch attribution.
+6. Publish outcome as a new experience event and preserve the outcome contract for downstream analytics.
+7. Update features, model evaluation datasets, persona evidence, and decision-performance metrics according to the appropriate freshness schedule.
+
+### 9.4 Attribution vs causal impact
+
+An outcome can be correlated with an action without being caused by it. `attribution.method` describes the attribution logic; `is_incremental=true` should only be used when supported by a valid experiment or causal measurement design.
+
+---
+
+## 10. Pipeline integration reference
+
+### 10.1 Suggested logical topics and consumers
+
+| Topic | Producer | Primary consumers | Storage projection |
+|---|---|---|---|
+| `leocdp.v2.experience.events` | Ingestion / source adapters | Stream processor, Perception, lake writer | Raw + canonical event lake, event store |
+| `leocdp.v2.learned.signals` | Feature / model platform | Persona service, Context service, Decision service | Feature store, signal history |
+| `leocdp.v2.persona.states` | Persona service | Context service, Decision Interface, agents | Current-state KV + immutable history |
+| `leocdp.v2.context.snapshots` | Context service | Decision service, audit, agents | Short TTL cache + durable decision snapshot archive |
+| `leocdp.v2.decision.records` | Decision service | Activation orchestrator, audit, UI | Immutable decision log |
+| `leocdp.v2.action.commands` | Activation orchestrator | Channel adapters, CRM, workflow/agent tool | Command state store |
+| `leocdp.v2.action.results` | Channel adapters | Outcome correlation, monitoring, UI | Action ledger |
+| `leocdp.v2.experience.outcomes` | Outcome capture | Event ingestion, feature pipeline, analytics | Outcome fact table + event lake |
+
+### 10.2 Partitioning and ordering
+
+- Use tenant-aware partition keys. For per-customer ordering, a key such as `tenantid:subject_id` is a reasonable starting point.
+- Do not assume global ordering across partitions or topics.
+- Preserve `time` (event time), processing time, and sequence/version metadata separately.
+- Design consumers to handle duplicates, late events, and out-of-order delivery.
+- Use the message `id` for event deduplication and `idempotency_key` for side-effect deduplication.
+
+### 10.3 Delivery semantics
+
+Recommended baseline is at-least-once delivery with idempotent consumers. “Exactly once” across an event broker, database, and third-party channel provider is not generally achieved by a broker setting alone. Use transactional outbox/inbox patterns, idempotency keys, and reconciliation jobs around side effects.
+
+### 10.4 Stream processing and lakehouse zones
+
+```text
+SDK / API / POS / CRM / Ads / App / Partner
+                    |
+                    v
+             API Gateway / Ingestion
+                    |
+             Raw immutable landing
+                    |
+                    v
+              Event broker
+                    |
+       +------------+-------------+
+       |                          |
+       v                          v
+ Real-time context path      Lakehouse / object store
+       |                          |
+       v                          v
+ Perception / Decision       Bronze -> Silver -> Gold
+       |                          |
+       v                          v
+ Activation                  Feature engineering
+       |                          |
+       +----> Outcome              v
+               |              Model training / batch inference
+               +------------------+
+                                  |
+                                  v
+                           Learned signals
+                                  |
+                                  v
+                           Persona refresh
 ```
 
-**LEO Decision Interface** provides the human and AI-agent interaction
-layer across this loop:
+Suggested storage mapping:
 
-``` text
-Context → Decision → Action → Outcome
+- **Bronze:** immutable source payload and original metadata.
+- **Silver:** validated canonical events and conformed dimensions.
+- **Gold:** customer-level features, segments, metrics, outcome marts, and analytical aggregates.
+- **Operational stores:** latest persona, latest eligible signals, context cache, decision ledger, action ledger.
+
+Do not use the analytical warehouse as the only low-latency online context store. Maintain an operational projection for real-time retrieval.
+
+---
+
+## 11. Schema validation, evolution, and CI/CD
+
+### 11.1 Validation layers
+
+| Layer | Example checks | Failure handling |
+|---|---|---|
+| JSON parsing | Valid UTF-8 JSON object | Reject/quarantine |
+| JSON Schema | Required fields, types, enums, ranges, shape | Quarantine + validation error |
+| Semantic validation | Time order, decision invariants, valid references | Reject command or route for review |
+| Policy validation | Tenant, consent, purpose, permissions, suppression | Block action; record policy result |
+| Referential validation | Persona/context/decision/action IDs exist and match tenant | Retry on temporary dependency; DLQ on permanent mismatch |
+| Business validation | Currency, inventory, offer validity, campaign rules | No action or human review |
+
+JSON Schema `format` is an annotation in the base 2020-12 dialect unless the validator enables format assertions. Configure an explicit format checker for `date-time`, `uuid`, and URI formats, or enforce these semantics in application code as well.
+
+### 11.2 Compatibility rules
+
+- **Backward-compatible additive change:** add an optional field; old consumers should ignore unknown fields only where the contract explicitly permits it.
+- **Breaking change:** rename/remove a field, change type, change meaning, tighten an enum, or make an optional field required. Publish a new major contract version (`v3`) or a new event type.
+- Never silently repurpose an existing field.
+- Pin consumers to supported schema versions and track deprecation dates.
+- Add schema and example validation to CI before merge.
+- Keep schemas immutable once published to production; issue a new version for a breaking semantic change.
+
+The examples in this package are validated against the included schemas using JSON Schema Draft 2020-12 and format checking. The validator also applies cross-field semantic checks that a JSON Schema alone cannot fully guarantee, such as timestamp ordering, selected-candidate eligibility, and action-result consistency.
+
+### 11.3 Suggested CI checks
+
+1. Parse every schema as JSON.
+2. Validate every schema against the Draft 2020-12 meta-schema.
+3. Validate every example payload against its corresponding schema with format checking enabled.
+4. Run semantic assertions for cross-field rules that JSON Schema cannot express conveniently.
+5. Compare schema changes against the previous released version for compatibility.
+6. Publish schema artifacts with immutable version and checksum.
+
+A minimal Python validator:
+
+```python
+import json
+from pathlib import Path
+from jsonschema import Draft202012Validator, FormatChecker
+
+for schema_path in Path("schemas").glob("*.schema.json"):
+    schema = json.loads(schema_path.read_text())
+    Draft202012Validator.check_schema(schema)
+
+for example_path in Path("examples").glob("*.example.json"):
+    stem = example_path.name.replace(".example.json", "")
+    if stem.startswith("06a-"):
+        schema_name = "06a-action-command.schema.json"
+    elif stem.startswith("06b-"):
+        schema_name = "06b-action-result.schema.json"
+    else:
+        schema_name = stem + ".schema.json"
+    schema = json.loads((Path("schemas") / schema_name).read_text())
+    payload = json.loads(example_path.read_text())
+    Draft202012Validator(schema, format_checker=FormatChecker()).validate(payload)
+
+print("All schemas and examples are valid")
 ```
 
-The result is a platform designed not only to understand customers, but
-to help organizations make smarter decisions and deliver more relevant
-experiences over time.
+---
+
+## 12. Failure handling and replay
+
+### 12.1 Error taxonomy
+
+- `SCHEMA_INVALID`: malformed or structurally invalid payload.
+- `TENANT_MISMATCH`: tenant context does not match authenticated producer/consumer.
+- `IDENTITY_AMBIGUOUS`: identity resolution cannot safely select a profile.
+- `REFERENCE_NOT_FOUND`: referenced persona/context/decision/action is unavailable.
+- `REFERENCE_VERSION_MISMATCH`: reference exists but version differs from requested version.
+- `POLICY_BLOCKED`: consent, purpose, access, frequency, or other policy blocks processing.
+- `STALE_CONTEXT`: decision request references an expired or superseded context.
+- `ACTION_DUPLICATE`: action idempotency key has already produced a side effect.
+- `PROVIDER_RETRYABLE`: temporary channel or network failure.
+- `PROVIDER_TERMINAL`: provider rejection that should not be retried automatically.
+
+### 12.2 Retry policy
+
+- Retry transient network, timeout, rate-limit, and temporary dependency failures with exponential backoff and jitter.
+- Do not retry permanent schema or policy failures without a corrected payload or new authorization.
+- Route poison messages to a DLQ with original payload reference, error code, validator version, and trace IDs.
+- Support replay by event/message ID, bounded by tenant authorization and replay policy.
+- Replayed messages must retain original event time and add replay metadata in transport headers or a separate operational record; do not rewrite the business event timestamp.
+
+---
+
+## 13. Security, privacy, and multi-tenancy
+
+- Resolve tenant from authenticated producer credentials and validate the envelope `tenantid` against it.
+- Use tenant-aware authorization on every read, write, stream subscription, feature retrieval, and agent tool call.
+- Prefer tokenized identifiers in streams; store direct identifiers in a protected identity vault or approved profile store.
+- Avoid direct phone/email/address values in `subject`, `correlationid`, logs, prompts, and action telemetry.
+- Attach consent and purpose references where needed; re-check consent immediately before activation.
+- Apply data minimization to Context 360 and agent context: include only the attributes required for the current task.
+- Classify persona attributes and control access based on sensitivity and processing purpose.
+- Encrypt data in transit and at rest; maintain audit logs for access to restricted attributes.
+- Apply retention and deletion policies to raw, canonical, derived, cache, and replay copies consistently.
+
+---
+
+## 14. Operational observability
+
+Every stage should emit metrics, logs, and traces with `tenantid`, message ID, correlation ID, causation ID, producer, contract type/version, and trace ID. Do not use raw PII as metric labels.
+
+| Stage | Pipeline metrics | Quality / business metrics |
+|---|---|---|
+| Experience | ingest rate, lag, parse failures, DLQ rate, duplicate rate | schema-valid %, identity resolution %, consent coverage |
+| Learned Model | feature compute latency, inference latency, freshness lag | prediction quality, drift, feature coverage |
+| Persona | update latency, version conflicts, expired attributes | evidence coverage, attribute freshness, correction rate |
+| Perception | context assembly latency, cache hit rate, stale snapshot rate | completeness, freshness, warning rate |
+| Interpretation | decision latency, policy evaluation latency, no-action rate | decision acceptance, explanation coverage, policy-block rate |
+| Action | queue depth, provider latency, retry rate, terminal failures | accepted/executed/delivered rates, duplicate side effects |
+| New Experience | outcome capture lag, unmatched outcomes, correlation coverage | conversion, retention, satisfaction, experiment lift |
+
+Recommended SLOs should be established per use case. A web personalization request, a nightly churn score, and a post-purchase survey do not have the same latency requirement.
+
+---
+
+## 15. Reference end-to-end sequence
+
+```text
+1. Mobile SDK       -> experience event (service.center.search)
+2. Ingestion        -> validate, normalize, persist, publish
+3. Feature service  -> learned signal (service_intent_score=0.87)
+4. Persona service  -> persona version 18 (intent=inferred)
+5. Context service  -> Context 360 snapshot version 1
+6. Decision service-> decision record (recommend_service)
+7. Policy engine    -> consent + frequency + channel checks pass
+8. Activation      -> action command (show_recommendation)
+9. App adapter      -> action result (delivered)
+10. Customer        -> clicks service recommendation
+11. Outcome service -> experience outcome (click; decision/action IDs linked)
+12. Learning plane  -> refresh features and evaluate model/decision outcome
+13. Persona service -> update persona only if evidence changes customer state
+```
+
+The example JSON records in `examples/` represent this sequence using synthetic data. The timestamps and identifiers are illustrative and should be replaced with production-generated values.
+
+---
+
+## 16. Implementation checklist
+
+### Contract foundation
+- [ ] Agree canonical event taxonomy and naming convention.
+- [ ] Agree tenant and subject identifier model.
+- [ ] Register schemas and schema ownership.
+- [ ] Decide whether the broker uses one topic per contract or routes by CloudEvents `type`.
+- [ ] Establish format-checking and semantic-validation libraries.
+
+### Experience
+- [ ] Build source adapters and raw landing.
+- [ ] Implement canonical mapping, identity evidence, consent tagging, and deduplication.
+- [ ] Configure quarantine/DLQ and replay.
+
+### Learned Model and Persona
+- [ ] Define feature catalog and feature-set versioning.
+- [ ] Register model versions and score semantics.
+- [ ] Define Persona attribute taxonomy, evidence precedence, confidence, and decay.
+- [ ] Implement immutable persona version history.
+
+### Perception and Interpretation
+- [ ] Define context freshness SLAs and TTLs per signal.
+- [ ] Implement context snapshots with immutable persona/context references.
+- [ ] Define objectives, candidate actions, hard guardrails, and no-action behavior.
+- [ ] Implement decision explanation and audit record.
+
+### Action and Outcome
+- [ ] Implement command/result state machine and idempotency.
+- [ ] Re-check consent and policies before side effects.
+- [ ] Implement provider reconciliation, retries, and action ledger.
+- [ ] Capture outcome events with decision/action correlation.
+
+### Production readiness
+- [ ] Add schema/example checks to CI.
+- [ ] Add tenant-isolation and authorization tests.
+- [ ] Add contract compatibility checks.
+- [ ] Add observability, SLOs, alerting, replay, retention, and deletion workflows.
+- [ ] Run end-to-end tests across all seven phases.
+
+---
+
+## 17. Final design statement
+
+**LEO CDP 2.0 is an evidence-driven Context Intelligence & Decision Platform.** Its pipeline is a governed graph of versioned data contracts, not simply a sequence of ETL jobs. Experience captures evidence; Learned Model derives knowledge; Kernel / Lens maintains an evolving customer representation; Perception assembles the current situation; Interpretation produces an explainable and policy-bounded decision; Action executes an authorized command; New Experience measures the response and feeds the next learning cycle.
+
+The non-negotiable integration keys are **tenant, subject, event/message ID, correlation ID, causation ID, schema version, event time, evidence references, and model/policy versions**. These allow each pipeline stage to remain independently deployable while preserving end-to-end traceability and governance.
+
+
+---
+
+## 18. Standards references
+
+- [JSON Schema specification](https://json-schema.org/specification) — Draft 2020-12 is used for this contract set.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/) — validation vocabulary and schema dialect.
+- [CloudEvents JSON format](https://github.com/cloudevents/spec/blob/main/cloudevents/formats/json-format.md) — event envelope and JSON serialization model.

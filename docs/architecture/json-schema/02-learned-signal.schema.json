@@ -1,0 +1,476 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:leocdp:schema:v2:learned-signal",
+  "title": "Learned Signal",
+  "description": "A computed metric, feature, prediction, segment membership, behavioral pattern, forecast, or affinity signal.",
+  "type": "object",
+  "required": [
+    "specversion",
+    "id",
+    "source",
+    "type",
+    "time",
+    "datacontenttype",
+    "dataschema",
+    "tenantid",
+    "data"
+  ],
+  "properties": {
+    "specversion": {
+      "const": "1.0",
+      "description": "CloudEvents spec version."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "source": {
+      "type": "string",
+      "format": "uri-reference",
+      "minLength": 1
+    },
+    "type": {
+      "const": "com.leocdp.learned.signal.v2"
+    },
+    "subject": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Event occurrence time in RFC 3339 format."
+    },
+    "datacontenttype": {
+      "const": "application/json"
+    },
+    "dataschema": {
+      "const": "urn:leocdp:schema:v2:learned-signal"
+    },
+    "tenantid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "correlationid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "causationid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "traceparent": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signal_id",
+        "subject",
+        "signal_type",
+        "signal_name",
+        "value",
+        "generated_at",
+        "observation_window",
+        "evidence"
+      ],
+      "properties": {
+        "signal_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "signal_type": {
+          "type": "string",
+          "enum": [
+            "metric",
+            "feature",
+            "prediction",
+            "segment_membership",
+            "behavior_pattern",
+            "forecast",
+            "affinity"
+          ]
+        },
+        "signal_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object"
+            },
+            {
+              "type": "array"
+            }
+          ]
+        },
+        "score": {
+          "type": "number"
+        },
+        "score_min": {
+          "type": "number"
+        },
+        "score_max": {
+          "type": "number"
+        },
+        "score_semantics": {
+          "type": "string",
+          "enum": [
+            "probability",
+            "normalized_score",
+            "risk_score",
+            "rank",
+            "raw_score",
+            "not_applicable"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "model": {
+          "$ref": "#/$defs/modelRef"
+        },
+        "feature_set": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "segment": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "segment_id": {
+              "type": "string"
+            },
+            "segment_name": {
+              "type": "string"
+            },
+            "definition_version": {
+              "type": "string"
+            },
+            "membership_status": {
+              "type": "string",
+              "enum": [
+                "in",
+                "out",
+                "candidate",
+                "unknown"
+              ]
+            }
+          }
+        },
+        "observation_window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "start",
+            "end"
+          ],
+          "properties": {
+            "start": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "end": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "valid_until": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidenceRef"
+          },
+          "minItems": 1,
+          "maxItems": 500
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "feature_values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "integer",
+              "boolean",
+              "null",
+              "object",
+              "array"
+            ]
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject_type",
+        "subject_id"
+      ],
+      "properties": {
+        "subject_type": {
+          "type": "string",
+          "enum": [
+            "customer",
+            "anonymous_visitor",
+            "lead",
+            "account",
+            "household",
+            "device"
+          ]
+        },
+        "subject_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "profile_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "external_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/externalIdentifier"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "externalIdentifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "value",
+        "identifier_type"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "identifier_type": {
+          "type": "string",
+          "enum": [
+            "customer_id",
+            "email",
+            "phone",
+            "cookie_id",
+            "device_id",
+            "loyalty_id",
+            "crm_id",
+            "external_id",
+            "other"
+          ]
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "valid_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "valid_until": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "evidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_type",
+        "reference_id"
+      ],
+      "properties": {
+        "evidence_type": {
+          "type": "string",
+          "enum": [
+            "event",
+            "transaction",
+            "conversation",
+            "crm_record",
+            "model_signal",
+            "survey",
+            "consent_record",
+            "external_record",
+            "other"
+          ]
+        },
+        "reference_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "modelRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_id",
+        "model_version"
+      ],
+      "properties": {
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "model_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "model_type": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "statistical",
+            "machine_learning",
+            "llm",
+            "hybrid",
+            "unknown"
+          ]
+        },
+        "feature_set_version": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown",
+            "not_required",
+            "withdrawn"
+          ]
+        },
+        "purposes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "email",
+              "sms",
+              "push",
+              "in_app",
+              "web",
+              "call",
+              "social",
+              "store",
+              "other"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "consent_record_id": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,505 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:leocdp:schema:v2:experience-outcome",
+  "title": "Experience Outcome",
+  "description": "Customer response or business outcome correlated to an action and decision; feeds Experience and model learning.",
+  "type": "object",
+  "required": [
+    "specversion",
+    "id",
+    "source",
+    "type",
+    "time",
+    "datacontenttype",
+    "dataschema",
+    "tenantid",
+    "data"
+  ],
+  "properties": {
+    "specversion": {
+      "const": "1.0",
+      "description": "CloudEvents spec version."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "source": {
+      "type": "string",
+      "format": "uri-reference",
+      "minLength": 1
+    },
+    "type": {
+      "const": "com.leocdp.experience.outcome.v2"
+    },
+    "subject": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Event occurrence time in RFC 3339 format."
+    },
+    "datacontenttype": {
+      "const": "application/json"
+    },
+    "dataschema": {
+      "const": "urn:leocdp:schema:v2:experience-outcome"
+    },
+    "tenantid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "correlationid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "causationid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "traceparent": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome_id",
+        "subject",
+        "outcome_type",
+        "occurred_at",
+        "capture_source",
+        "correlation",
+        "measurement"
+      ],
+      "properties": {
+        "outcome_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "outcome_type": {
+          "type": "string",
+          "enum": [
+            "impression",
+            "view",
+            "click",
+            "open",
+            "reply",
+            "conversion",
+            "purchase",
+            "booking",
+            "service_completed",
+            "feedback",
+            "rating",
+            "nps_response",
+            "csat_response",
+            "repeat_purchase",
+            "retained",
+            "churned",
+            "unsubscribe",
+            "complaint",
+            "other"
+          ]
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "capture_source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "system",
+            "channel"
+          ],
+          "properties": {
+            "system": {
+              "type": "string"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "source_event_id": {
+              "type": "string"
+            }
+          }
+        },
+        "correlation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision_id",
+            "action_id"
+          ],
+          "properties": {
+            "decision_id": {
+              "type": "string"
+            },
+            "action_id": {
+              "type": "string"
+            },
+            "campaign_id": {
+              "type": "string"
+            },
+            "journey_id": {
+              "type": "string"
+            },
+            "experiment_id": {
+              "type": "string"
+            },
+            "touchpoint_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            }
+          }
+        },
+        "measurement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "observed",
+                "estimated",
+                "attributed",
+                "unknown"
+              ]
+            },
+            "value": {
+              "type": "number"
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "rating": {
+              "type": "number"
+            },
+            "rating_scale_min": {
+              "type": "number"
+            },
+            "rating_scale_max": {
+              "type": "number"
+            },
+            "feedback_text_ref": {
+              "type": "string"
+            },
+            "sentiment_label": {
+              "type": "string",
+              "enum": [
+                "positive",
+                "neutral",
+                "negative",
+                "mixed",
+                "unknown"
+              ]
+            }
+          }
+        },
+        "attribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "last_touch",
+                "first_touch",
+                "linear",
+                "time_decay",
+                "position_based",
+                "data_driven",
+                "experimental",
+                "none",
+                "other"
+              ]
+            },
+            "window_days": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "attribution_confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "is_incremental": {
+              "type": "boolean"
+            },
+            "experiment_id": {
+              "type": "string"
+            }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidenceRef"
+          }
+        },
+        "consent": {
+          "$ref": "#/$defs/consent"
+        },
+        "business_dimensions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "integer",
+              "boolean"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject_type",
+        "subject_id"
+      ],
+      "properties": {
+        "subject_type": {
+          "type": "string",
+          "enum": [
+            "customer",
+            "anonymous_visitor",
+            "lead",
+            "account",
+            "household",
+            "device"
+          ]
+        },
+        "subject_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "profile_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "external_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/externalIdentifier"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "externalIdentifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "value",
+        "identifier_type"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "identifier_type": {
+          "type": "string",
+          "enum": [
+            "customer_id",
+            "email",
+            "phone",
+            "cookie_id",
+            "device_id",
+            "loyalty_id",
+            "crm_id",
+            "external_id",
+            "other"
+          ]
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "valid_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "valid_until": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "evidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_type",
+        "reference_id"
+      ],
+      "properties": {
+        "evidence_type": {
+          "type": "string",
+          "enum": [
+            "event",
+            "transaction",
+            "conversation",
+            "crm_record",
+            "model_signal",
+            "survey",
+            "consent_record",
+            "external_record",
+            "other"
+          ]
+        },
+        "reference_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "modelRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_id",
+        "model_version"
+      ],
+      "properties": {
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "model_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "model_type": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "statistical",
+            "machine_learning",
+            "llm",
+            "hybrid",
+            "unknown"
+          ]
+        },
+        "feature_set_version": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown",
+            "not_required",
+            "withdrawn"
+          ]
+        },
+        "purposes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "email",
+              "sms",
+              "push",
+              "in_app",
+              "web",
+              "call",
+              "social",
+              "store",
+              "other"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "consent_record_id": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}
