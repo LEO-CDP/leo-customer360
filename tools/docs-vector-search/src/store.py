@@ -32,10 +32,11 @@ def connect():
 class DocumentChunkRepository:
     """Persistence and candidate-generation boundary for document chunks."""
 
-    def __init__(self, connection, path_prefix: str | None = None):
+    def __init__(self, connection, prefixes: tuple[str, ...] | None = None):
         self.connection = connection
-        # Restricts every search to chunks whose path starts with this (e.g. "playbooks/"); None = all docs.
-        self.path_prefix = path_prefix
+        # Restricts every search to chunks whose path starts with one of these (e.g. ("playbooks/",)); None = all
+        # docs except playbooks/ (the playbook site has its own route, /playbook/ask).
+        self.prefixes = [p + "%" for p in prefixes] if prefixes else None
         self._fusion = ReciprocalRankFusion(RRF_RANK_CONSTANT)
 
     def init_schema(self) -> None:
@@ -125,10 +126,10 @@ class DocumentChunkRepository:
                 f"""SELECT id, path, title, heading, text,
                            1 - (embedding <=> %s) AS score
                     FROM {PG_SCHEMA}.doc_chunks
-                    WHERE (%s::text IS NULL OR starts_with(path, %s))
+                    WHERE CASE WHEN %s::text[] IS NULL THEN NOT starts_with(path, 'playbooks/') ELSE path LIKE ANY(%s) END
                     ORDER BY embedding <=> %s
                     LIMIT %s""",
-                (qv, self.path_prefix, self.path_prefix, qv, limit),
+                (qv, self.prefixes, self.prefixes, qv, limit),
             )
             return self._rows(cur.fetchall(), ("id", "path", "title", "heading", "text", "score"))
 
@@ -145,10 +146,10 @@ class DocumentChunkRepository:
                     FROM {PG_SCHEMA}.doc_chunks AS d
                     CROSS JOIN parsed_query AS q
                     WHERE d.search_vector @@ q.tsquery
-                      AND (%s::text IS NULL OR starts_with(d.path, %s))
+                      AND CASE WHEN %s::text[] IS NULL THEN NOT starts_with(d.path, 'playbooks/') ELSE d.path LIKE ANY(%s) END
                     ORDER BY score DESC, d.ordinal ASC
                     LIMIT %s""",
-                (query, self.path_prefix, self.path_prefix, limit),
+                (query, self.prefixes, self.prefixes, limit),
             )
             return self._rows(
                 cur.fetchall(),
@@ -178,6 +179,15 @@ class DocumentChunkRepository:
         if HYBRID_SEARCH_ENABLED:
             return self.hybrid_search(query, qvec, limit, keyword_limit)
         return self.vector_search(qvec, limit)
+
+    def chunks_of(self, path: str) -> list[dict]:
+        """Every chunk of one document (a page card's own chunks), in reading order."""
+        with self.connection.cursor() as cur:
+            cur.execute(
+                f"SELECT id, path, title, heading, text FROM {PG_SCHEMA}.doc_chunks WHERE path = %s ORDER BY ordinal",
+                (path,),
+            )
+            return [{**row, "score": 0.0} for row in self._rows(cur.fetchall(), ("id", "path", "title", "heading", "text"))]
 
     @staticmethod
     def _rows(rows: list[tuple], columns: tuple[str, ...]) -> list[dict]:

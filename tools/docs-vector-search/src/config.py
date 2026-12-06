@@ -149,7 +149,7 @@ STRUCTURED_ANSWERS = os.getenv("DOCS_STRUCTURED_ANSWERS", "true").lower() == "tr
 # In a chat, rewrite a follow-up ("it is data sources", "and for Growth?") into a standalone
 # question with one small model call before searching. Off: use the word-count rule only.
 FOLLOWUP_REWRITE = os.getenv("DOCS_FOLLOWUP_REWRITE", "true").lower() == "true"
-FOLLOWUP_REWRITE_TIMEOUT_SECONDS = float(os.getenv("DOCS_FOLLOWUP_REWRITE_TIMEOUT_SECONDS", "6"))
+FOLLOWUP_REWRITE_TIMEOUT_SECONDS = float(os.getenv("DOCS_FOLLOWUP_REWRITE_TIMEOUT_SECONDS", "10"))
 # A Vietnamese question also searches the (mostly English) docs with an English version of itself, and
 # the two result lists are merged. Retrievers favour documents in the query's language, so a Vietnamese
 # question alone can miss the English page that answers it. "false" turns it off.

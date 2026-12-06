@@ -24,7 +24,8 @@ coverage/
 # ── Agent & editor instruction files (internal, not documentation) ──
 CLAUDE.md
 **/CLAUDE.md
-AGENTS.md
+# root only: a bare AGENTS.md (matched case-insensitively) also hid docs/pages/agents.md
+/AGENTS.md
 .cursorrules
 
 # ── Boilerplate that adds noise ──

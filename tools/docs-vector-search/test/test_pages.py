@@ -7,6 +7,7 @@ from pathlib import Path
 import frontmatter
 import pytest
 
+from src import pages
 from src.pages import CARD_MAX_CHARS, page_card
 
 
@@ -128,3 +129,20 @@ def test_a_broken_card_is_skipped_and_the_other_cards_still_work(tmp_path):
 
     assert page_card("/x", root=tmp_path) is None  # the broken card does not match, and does not raise
     assert page_card("/good", root=tmp_path) == ("Good page", "A fine card.")
+
+
+def test_vietnamese_twin_is_found_by_route_and_chosen_for_lang_vi(tmp_path):
+    (tmp_path / "segments.md").write_text('---\ntitle: Segments\npage: "/segments"\n---\nEnglish card.', encoding="utf-8")
+    (tmp_path / "segments-vi.md").write_text('---\ntitle: Phan khuc\nroute: "/segments"\nlang: "vi"\n---\nThe VN.', encoding="utf-8")
+    assert page_card("/segments", tmp_path) == ("Segments", "English card.")
+    assert page_card("/segments", tmp_path, lang="vi") == ("Phan khuc", "The VN.")
+
+
+def test_cards_are_read_once_until_the_cache_is_cleared(tmp_path):
+    _card(tmp_path, "a.md", "/a", body="Old.")
+    assert page_card("/a", tmp_path) == ("Profile detail", "Old.")
+    _card(tmp_path, "a.md", "/a", body="New.")
+    assert page_card("/a", tmp_path) == ("Profile detail", "Old.")  # served from the cache
+
+    pages._cards.cache_clear()
+    assert page_card("/a", tmp_path) == ("Profile detail", "New.")

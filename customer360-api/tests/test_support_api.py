@@ -195,6 +195,11 @@ class SupportAskTests(unittest.TestCase):
         response, _, _ = self._ask(docs=docs, profiles=[PROFILE], identity="a@x.com")
         self.assertEqual((response.json()["found"], len(self.created)), (False, 1))
 
+    def test_not_found_answer_returns_no_sources(self):
+        docs = {**DOCS_ANSWER, "found": False, "status": "not_found"}
+        response, _, _ = self._ask(docs=docs)
+        self.assertEqual(response.json()["sources"], [])
+
     def test_unknown_customer_gets_the_answer_but_nothing_is_inserted(self):
         response, _, _ = self._ask(profiles=[], identity="nobody@x.com")
         data = response.json()

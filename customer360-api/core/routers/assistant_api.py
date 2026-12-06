@@ -325,7 +325,7 @@ def assistant_ask(payload: AssistantAskRequest, request: Request, db: Session = 
         status=str(result.get("status") or ("answered" if found else "not_found")),
         missing=[str(m) for m in result.get("missing") or []],
         clarify=result.get("clarify"),
-        sources=result.get("sources") or [],
+        sources=(result.get("sources") or []) if found else [],
         basis=_build_basis(result.get("basis"), screen),
         conversation_id=conversation_id,
     )

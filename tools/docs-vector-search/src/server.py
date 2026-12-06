@@ -46,6 +46,7 @@ from .config import (
     STRUCTURED_ANSWERS,
     PLAYBOOK_RATE_MAX,
 )
+from .pages import _cards
 from .providers import embed, rerank, rerank_stats
 from .rate_limit import limiter
 
@@ -55,6 +56,7 @@ _log = logging.getLogger("uvicorn.error")
 # The playbook site's bot may only see the playbook pages (docs/playbooks/**). The scope is fixed
 # here, server-side: the /playbook/* routes take no scope from the caller.
 PLAYBOOK_PREFIX = "playbooks/"
+APP_PREFIXES = ("pages/", "data-sources/")  # what the in-app assistant may cite
 
 
 def _retrieve_sync(question: str, top_n: int) -> list[dict]:
@@ -74,10 +76,11 @@ def _query_sync(
     history: list[dict] | None = None,
     summary: str | None = None,
     recalled_turn: dict | None = None,
-    path_prefix: str | None = None,
+    prefixes: tuple[str, ...] | None = None,
+    intent: bool = False,
 ) -> dict:
     with store.connect() as conn:
-        return query(question, conn, top_n, top_k, page, context, view, dialog, context_title, history, summary, recalled_turn, path_prefix)
+        return query(question, conn, top_n, top_k, page, context, view, dialog, context_title, history, summary, recalled_turn, prefixes, intent)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -100,6 +103,7 @@ app = FastAPI(title="LEO Customer 360 — Document Vector Search", lifespan=life
 
 def _update_loaded_chunk_count(result) -> None:
     app.state.doc_count = result.indexed_chunks
+    _cards.cache_clear()  # page cards may have changed
 
 
 reindex_jobs = ReindexJobManager(IndexingService(), on_completed=_update_loaded_chunk_count)
@@ -248,6 +252,7 @@ async def ask(req: AskRequest, request: Request):
     await limiter.enforce(request)
     started = time.perf_counter()
     context, view, dialog, context_title, history = _trusted_context(req, request)
+    internal = bool(INTERNAL_API_SECRET and limiter.is_internal(request))  # the in-app assistant: app docs + intent step
     result = await asyncio.to_thread(
         _query_sync,
         req.question,
@@ -261,6 +266,8 @@ async def ask(req: AskRequest, request: Request):
         history,
         req.summary,
         req.recalled_turn.model_dump() if req.recalled_turn else None,
+        APP_PREFIXES if internal else None,
+        internal,
     )
     _log.info("/ask completed in %.2fs question_chars=%d sources=%d", time.perf_counter() - started, len(req.question), len(result["sources"]))
     return result
@@ -271,7 +278,7 @@ async def playbook_ask(req: PlaybookAskRequest, request: Request):
     """/ask limited to the playbook pages. This is the only ask route the playbook host exposes."""
     await limiter.enforce(request, PLAYBOOK_RATE_MAX, "playbook")
     return await asyncio.to_thread(
-        _query_sync, req.question, RETRIEVE_TOP_N, RERANK_TOP_K, path_prefix=PLAYBOOK_PREFIX
+        _query_sync, req.question, RETRIEVE_TOP_N, RERANK_TOP_K, prefixes=(PLAYBOOK_PREFIX,)
     )
 
 

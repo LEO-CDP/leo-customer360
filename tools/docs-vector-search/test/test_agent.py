@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from src.agent import (
     ANSWER_SCHEMA,
     ANSWER_SYSTEM,
@@ -12,6 +14,13 @@ from src.agent import (
     STRUCT_SYSTEM,
     RagAgent,
 )
+from src import agent as agent_module
+
+
+@pytest.fixture(autouse=True)
+def _no_page_card_chunks(monkeypatch):
+    """The fake repositories here have no chunks_of(); page-aware search is tested on its own below."""
+    monkeypatch.setattr("src.agent.page_card_path", lambda page, lang=None: None)
 
 
 def _hit(chunk_id: str, text: str) -> dict:
@@ -520,6 +529,9 @@ def test_prompts_forbid_inline_citations_and_ask_which_inputs_were_used():
 
 
 class _ThreeHitRepository:
+    def chunks_of(self, path):
+        return []
+
     def retrieve(self, question, query_vector, limit, keyword_limit):
         return [
             {**_hit(str(n), f"Text {n}."), "path": f"doc{n}.md", "title": f"Doc {n}"} for n in (1, 2, 3)
@@ -589,9 +601,9 @@ def test_without_a_usable_used_field_every_retrieved_document_is_listed():
         assert len(result["sources"]) == 3 and result["basis"] is None
 
 
-def test_not_found_keeps_the_retrieved_documents_and_claims_no_basis():
+def test_not_found_lists_no_sources_and_claims_no_basis():
     result = _answer_with({"documents": [1], "page_guide": True, "profile_data": True}, status="not_found")
-    assert len(result["sources"]) == 3 and result["basis"] is None
+    assert result["sources"] == [] and result["basis"] is None
 
 
 class _RecordingRepository:
@@ -628,7 +640,11 @@ ASKED_BACK = [
 
 
 def _rewrite_reply(standalone, follows_up):
-    return json.dumps({"standalone_question": standalone, "follows_up": follows_up})
+    return _intent_reply("follow_up" if follows_up else "how_to", standalone)
+
+
+def _intent_reply(intent, rewritten="", clarify=""):
+    return json.dumps({"intent": intent, "rewritten_question": rewritten, "clarify_question": clarify})
 
 
 def test_a_follow_up_is_searched_and_answered_as_the_rewritten_question():
@@ -649,7 +665,7 @@ def test_a_new_topic_drops_the_history_and_searches_the_message_as_typed():
 
     assert repository.queries == ["What is RFM?"]
     assert "Conversation so far" not in seen["user"]
-    assert (result["rewritten"], result["follows_up"]) == (None, False)
+    assert (result["rewritten"], result["follows_up"], result["intent"]) == (None, False, "how_to")
 
 
 def test_a_new_topic_verdict_does_not_reset_the_clarification_limit():
@@ -675,22 +691,71 @@ def test_an_unusable_rewrite_falls_back_to_the_word_count_rule_and_keeps_the_his
     def broken(system, user, schema):
         raise RuntimeError("timeout")
 
-    for rewriter in (broken, lambda s, u, schema: "not json", lambda s, u, schema: _rewrite_reply("  ", True)):
+    for rewriter in (broken, lambda s, u, schema: "not json", lambda s, u, schema: _rewrite_reply("  ", True),
+                     lambda s, u, schema: _intent_reply("ambiguous"), lambda s, u, schema: _intent_reply("nonsense", "x")):
         agent, repository, seen = _chat_agent(rewriter)
         result = agent.answer("it is data sources", top_n=1, top_k=1, history=ASKED_BACK)
         assert repository.queries == ["how can i use profile scope ? it is data sources"]
         assert "## Conversation so far" in seen["user"]
-        assert (result["rewritten"], result["follows_up"]) == (None, None)
+        assert (result["rewritten"], result["follows_up"], result["intent"]) == (None, None, None)
 
 
-def test_without_history_there_is_no_rewrite_call():
+def test_the_intent_step_runs_without_history_and_its_rewrite_is_searched():
     calls = []
-    agent, repository, _ = _chat_agent(lambda s, u, schema: calls.append(u) or _rewrite_reply("x", True))
+    agent, repository, _ = _chat_agent(lambda s, u, schema: calls.append(u) or _intent_reply("how_to", "How many users are there?"))
 
+    agent.answer("how mny users", top_n=1, top_k=1)
+
+    assert len(calls) == 1 and repository.queries == ["How many users are there?"]
+
+
+def test_an_unusable_intent_step_without_history_searches_the_question_as_typed():
+    def broken(system, user, schema):
+        raise RuntimeError("timeout")
+
+    agent, repository, _ = _chat_agent(broken)
     result = agent.answer("How many users?", top_n=1, top_k=1)
+    assert repository.queries == ["How many users?"] and result["status"] == "answered"
 
-    assert calls == [] and repository.queries == ["How many users?"]
-    assert (result["rewritten"], result["follows_up"]) == (None, None)
+
+@pytest.mark.parametrize(
+    "intent, clarify, expected_clarify, expected_answer",
+    [
+        ("ambiguous", "Which user: a profile or an admin user?", "question", "Which user: a profile or an admin user?"),
+        ("out_of_scope", "", None, NOT_FOUND_ANSWER),
+    ],
+)
+def test_ambiguous_and_out_of_scope_skip_search_and_answer(intent, clarify, expected_clarify, expected_answer):
+    agent, repository, seen = _chat_agent(lambda s, u, schema: _intent_reply(intent, "Can I change that user?", clarify))
+
+    result = agent.answer("Can I change that user?", top_n=1, top_k=1)
+
+    assert repository.queries == [] and seen == {}  # nothing searched, the answer model never called
+    assert (result["status"], result["found"], result["clarify"], result["answer"]) == ("not_found", False, expected_clarify, expected_answer)
+    assert result["sources"] == [] and result["intent"] == intent
+
+
+def test_out_of_scope_answers_in_vietnamese_for_a_vietnamese_question():
+    agent, _, _ = _chat_agent(lambda s, u, schema: _intent_reply("out_of_scope", "Thời tiết hôm nay?"))
+    assert agent.answer("Thời tiết hôm nay thế nào?", top_n=1, top_k=1)["answer"] == NOT_FOUND_ANSWER_VI
+
+
+def test_ambiguous_is_not_asked_a_third_time_in_a_row():
+    two_questions = ASKED_BACK + [
+        {"role": "user", "text": "hm"},
+        {"role": "assistant", "text": "Can you say more?", "clarify": True},
+    ]
+    agent, repository, _ = _chat_agent(lambda s, u, schema: _intent_reply("ambiguous", "report", "Which report?"))
+    result = agent.answer("report", top_n=1, top_k=1, history=two_questions)
+    assert repository.queries == ["report"] and result["status"] == "answered"
+
+
+def test_the_intent_step_sees_the_page_card_title_and_summary(monkeypatch):
+    monkeypatch.setattr("src.agent.page_card", lambda page, lang=None: ("Segments page", "Build audiences from rules."))
+    seen_by_intent = []
+    agent, _, _ = _chat_agent(lambda s, u, schema: seen_by_intent.append(u) or _intent_reply("how_to", "How do I set up a segment?"))
+    agent.answer("How do I set it up?", top_n=1, top_k=1, page="/segments")
+    assert "Segments page" in seen_by_intent[0] and "Build audiences from rules." in seen_by_intent[0]
 
 
 def test_the_rewrite_sees_the_page_and_fences_the_untrusted_chat(monkeypatch):
@@ -868,6 +933,11 @@ def test_a_recalled_turn_becomes_a_block_after_the_conversation_and_wins_over_th
     assert prompt.index("## Conversation summary") < prompt.index("## Saved record of question 2")
 
 
+def test_the_intent_step_is_wired_only_when_asked_for():
+    assert agent_module._agent(None).rewriter is None
+    assert agent_module._agent(None, intent=True).rewriter is not None or not agent_module.FOLLOWUP_REWRITE
+
+
 def test_a_question_about_the_chat_is_not_rewritten_into_a_documentation_question():
     called = []
 
@@ -897,3 +967,49 @@ def test_a_hostile_saved_turn_is_fenced_and_capped_and_none_adds_no_block():
 def test_both_prompts_explain_the_saved_record_block():
     for prompt in (ANSWER_SYSTEM, STRUCT_SYSTEM):
         assert "Saved record of question N" in prompt and "trust it" in prompt and "without adding anything about other topics" in prompt
+
+
+def test_page_aware_retrieval_adds_the_pages_own_card_chunks_to_the_candidates(monkeypatch):
+    monkeypatch.setattr("src.agent.page_card_path", lambda page, lang=None: "pages/segments.md")
+    card = {**_hit("pages/segments.md#0", "Segment card."), "path": "pages/segments.md"}
+
+    class Repo:
+        def retrieve(self, question, query_vector, limit, keyword_limit):
+            return [_hit("a", "Telegram setup."), card]
+
+        def chunks_of(self, path):
+            assert path == "pages/segments.md"
+            return [card, _hit("pages/segments.md#1", "More card.")]
+
+    agent = RagAgent(
+        repository=Repo(),
+        embedder=lambda texts, *, task: [[1.0]],
+        reranker=lambda q, passages: [1.0 if "card" in p.lower() else 0.0 for p in passages],
+    )
+    ids = [h["id"] for h in agent.retrieve("How do I set it up?", 10, page="/segments")]
+    assert ids[:2] == ["pages/segments.md#0", "pages/segments.md#1"] and ids.count("pages/segments.md#0") == 1
+
+
+def test_a_english_question_ranks_vietnamese_twins_last_but_a_vietnamese_one_keeps_order():
+    hits = [{**_hit("v", "x"), "path": "pages/a-vi.md"}, {**_hit("e", "x"), "path": "pages/a.md"}]
+    assert [h["id"] for h in RagAgent._prefer_language(hits, "How do I?")] == ["e", "v"]
+    assert [h["id"] for h in RagAgent._prefer_language(hits, "Làm sao để tạo?")] == ["v", "e"]
+
+
+def test_vietnamese_twins_in_both_naming_styles_go_after_the_english_pages():
+    hits = [{"path": "a-vi.md"}, {"path": "data-sources/guide.vi.md"}, {"path": "b.md"}]
+    assert [h["path"] for h in RagAgent._prefer_language(hits, "How do I?")] == ["b.md", "a-vi.md", "data-sources/guide.vi.md"]
+    assert RagAgent._prefer_language(hits, "Làm sao?") == hits
+
+
+def test_the_pinned_page_card_is_a_source_when_the_answer_used_it(monkeypatch):
+    monkeypatch.setattr("src.agent.page_card_path", lambda page, lang=None: "pages/segments.md")
+    monkeypatch.setattr("src.agent.page_card", lambda page, lang=None: ("Segments", "Build audiences."))
+    used = {"documents": [1], "page_guide": True, "profile_data": False}
+    sources = _answer_with(used)["sources"]
+    assert [s["path"] for s in sources] == ["doc1.md", "pages/segments.md"]
+    # Not duplicated when the card was also retrieved, and not added when the guide was not used.
+    monkeypatch.setattr("src.agent.page_card_path", lambda page, lang=None: "doc1.md")
+    assert [s["path"] for s in _answer_with(used)["sources"]] == ["doc1.md"]
+    monkeypatch.setattr("src.agent.page_card_path", lambda page, lang=None: "pages/segments.md")
+    assert [s["path"] for s in _answer_with({**used, "page_guide": False})["sources"]] == ["doc1.md"]

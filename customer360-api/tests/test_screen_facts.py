@@ -925,3 +925,21 @@ class CampaignExperimentQueryCostTests(unittest.TestCase):
         self.assertEqual(len(result), 8)  # all are counted
         self.assertEqual(len(performance_calls), screen_facts.CAMPAIGN_EXPERIMENTS_MAX)
         self.assertEqual(db.execute.call_count, 1 + screen_facts.CAMPAIGN_EXPERIMENTS_MAX)
+
+
+class AnalyticsEventTimeoutTests(unittest.TestCase):
+    def test_a_lake_read_timeout_degrades_to_the_unavailable_line(self):
+        from botocore.exceptions import ReadTimeoutError
+
+        event_repo = MagicMock()
+        event_repo.return_value.query_daily_totals.side_effect = ReadTimeoutError(endpoint_url="http://s3")
+        reporting = MagicMock()
+        reporting.return_value.count_master_profiles.return_value = 3
+        reporting.return_value.raw_profiles_by_source_system.return_value = []
+        with patch.object(screen_facts, "EventQueryRepository", event_repo), patch.object(
+            screen_facts, "ReportingRepository", reporting
+        ):
+            loaded = load_analytics_facts(MagicMock(), TENANT, None, 30)
+
+        self.assertIn("Event data: unavailable", loaded.lines)
+        self.assertIn("Total master profiles: 3", loaded.lines)

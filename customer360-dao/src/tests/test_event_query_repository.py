@@ -271,6 +271,18 @@ def test_query_rejects_invalid_source_id_from_postgresql_before_s3():
         )
 
 
+def test_s3_client_config_carries_timeouts_and_bounded_retries(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        "leo_customer360_dao.repositories.event_query_repository.boto3.client",
+        lambda *_a, **kw: seen.update(kw),
+    )
+    EventQueryRepository(Settings(event_s3_prefix="events"))._build_s3_client()
+    cfg = seen["config"]
+    assert (cfg.connect_timeout, cfg.read_timeout) == (3.0, 10.0)
+    assert cfg.retries["total_max_attempts"] == 2
+
+
 if __name__ == "__main__":
     raise SystemExit("Run this module with pytest")
 

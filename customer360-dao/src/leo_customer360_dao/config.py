@@ -81,6 +81,18 @@ class Settings(BaseSettings):
         default=True,
         validation_alias=AliasChoices("S3_VERIFY_SSL", "event_s3_verify_ssl"),
     )
+    event_s3_connect_timeout: float = Field(
+        default=3.0,
+        validation_alias=AliasChoices("EVENT_S3_CONNECT_TIMEOUT", "event_s3_connect_timeout"),
+    )
+    event_s3_read_timeout: float = Field(
+        default=10.0,
+        validation_alias=AliasChoices("EVENT_S3_READ_TIMEOUT", "event_s3_read_timeout"),
+    )
+    event_s3_max_attempts: int = Field(
+        default=2,
+        validation_alias=AliasChoices("EVENT_S3_MAX_ATTEMPTS", "event_s3_max_attempts"),
+    )
     s3_auto_create_buckets: bool = Field(
         default=True,
         validation_alias=AliasChoices(
