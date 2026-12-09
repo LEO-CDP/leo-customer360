@@ -371,10 +371,12 @@ def _retry_token_budget(current: int, *, context_limit: int | None = None) -> in
 
 
 def _openai_generation(
-    system: str, user: str, max_tokens: int, schema: dict | None = None, timeout: float | None = None
+    system: str, user: str, max_tokens: int, schema: dict | None = None, timeout: float | None = None,
+    model: str | None = None,
 ) -> dict:
+    model = model or OPENAI_LLM_MODEL
     payload = {
-        "model": OPENAI_LLM_MODEL,
+        "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -385,7 +387,7 @@ def _openai_generation(
             "type": "json_schema",
             "json_schema": {"name": "support_answer", "strict": True, "schema": schema},
         }
-    if OPENAI_LLM_MODEL.lower().startswith("gpt-5"):
+    if model.lower().startswith("gpt-5"):
         payload["max_completion_tokens"] = max_tokens
     else:
         payload["max_tokens"] = max_tokens
@@ -435,18 +437,20 @@ def generate(
     *,
     timeout: float | None = None,
     max_tokens: int | None = None,
+    model: str | None = None,
 ) -> str:
     """Generate an answer through the configured OpenAI, Gemini, or local provider.
 
     With ``schema`` (a JSON Schema object) the provider is asked for JSON that matches it.
-    ``timeout`` (seconds) and ``max_tokens`` bound a small side call such as a query rewrite.
+    ``timeout`` (seconds) and ``max_tokens`` bound a small side call such as the intent step; ``model``
+    picks a cheaper OpenAI model for it (Gemini and local use their configured model).
     OpenAI and Gemini honour both; the local in-process llama.cpp provider honours
     ``max_tokens`` only, because its inference cannot be safely interrupted."""
     if LLM_PROVIDER == "openai":
         # Reasoning models can spend a small completion budget before emitting visible
         # text. Keep the configured value as the floor, but retry once only when blank.
         max_tokens = max_tokens or max(DOCS_HOSTED_LLM_MAX_OUTPUT_TOKENS, 1024)
-        response = _openai_generation(system, user, max_tokens, schema, timeout)
+        response = _openai_generation(system, user, max_tokens, schema, timeout, model)
         answer, finish_reason = _openai_answer(response)
         if _generation_needs_retry(answer, finish_reason):
             retry_tokens = _retry_token_budget(max_tokens)
@@ -455,7 +459,7 @@ def generate(
                 _generation_diagnostic(response, finish_reason),
                 retry_tokens,
             )
-            response = _openai_generation(system, user, retry_tokens, schema, timeout)
+            response = _openai_generation(system, user, retry_tokens, schema, timeout, model)
             answer, finish_reason = _openai_answer(response)
         if not answer:
             raise RuntimeError(

@@ -280,6 +280,9 @@ class EventQueryRepository:
             "region_name": self.settings.event_s3_region,
             "verify": self.settings.event_s3_verify_ssl,
             "config": Config(
+                connect_timeout=self.settings.event_s3_connect_timeout,
+                read_timeout=self.settings.event_s3_read_timeout,
+                retries={"total_max_attempts": self.settings.event_s3_max_attempts, "mode": "standard"},
                 s3={
                     "addressing_style": (
                         "path" if self.settings.event_s3_force_path_style else "auto"

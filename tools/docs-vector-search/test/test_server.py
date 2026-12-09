@@ -132,8 +132,10 @@ def test_ask_passes_page_context_fields_to_the_query(monkeypatch):
     monkeypatch.setattr(server.limiter, "enforce", lambda request: _noop())
     seen = {}
 
-    def fake_query(question, top_n, top_k, page, context, view, dialog, context_title, history, summary, recalled_turn):
+    def fake_query(question, top_n, top_k, page, context, view, dialog, context_title, history, summary, recalled_turn, prefixes, intent):
         seen.update(
+            prefixes=prefixes,
+            intent=intent,
             question=question,
             page=page,
             context=context,
@@ -164,6 +166,8 @@ def test_ask_passes_page_context_fields_to_the_query(monkeypatch):
     asyncio.run(server.ask(req, _request([(b"x-internal-auth", b"test-secret")])))
 
     assert seen == {
+        "prefixes": ("pages/", "data-sources/"),
+        "intent": True,
         "question": "What does this tab show?",
         "page": "/segments/:id",
         "context": ["Members: 0"],
@@ -174,6 +178,20 @@ def test_ask_passes_page_context_fields_to_the_query(monkeypatch):
         "summary": "The user said hi.",
         "recalled_turn": {"number": 2, "question": "What is a campaign?", "answer": "A campaign sends one message."},
     }
+
+
+def test_public_ask_searches_everything_but_playbooks_and_skips_the_intent_step(monkeypatch):
+    monkeypatch.setattr(server, "INTERNAL_API_SECRET", "test-secret")
+    monkeypatch.setattr(server.limiter, "is_internal", lambda request: False)
+    monkeypatch.setattr(server.limiter, "enforce", lambda request: _noop())
+    seen = {}
+    monkeypatch.setattr(server, "_query_sync", lambda *a: seen.update(args=a) or {"sources": []})
+
+    import asyncio
+
+    asyncio.run(server.ask(server.AskRequest(question="How is the CDP built?"), _request([])))
+
+    assert seen["args"][-2:] == (None, False)  # prefixes, intent
 
 
 async def _noop():
@@ -219,7 +237,7 @@ def test_playbook_ask_is_fixed_to_the_playbook_scope_and_takes_nothing_else(monk
     asyncio.run(server.playbook_ask(server.PlaybookAskRequest(question="Segment là gì?"), _request([])))
 
     assert limits == [(server.PLAYBOOK_RATE_MAX, "playbook")]  # its own budget and counter
-    assert seen["kwargs"] == {"path_prefix": "playbooks/"}
+    assert seen["kwargs"] == {"prefixes": ("playbooks/",)}
     assert seen["args"][0] == "Segment là gì?"
     # page/context/history are not part of the public playbook request at all
     assert set(server.PlaybookAskRequest.model_fields) == {"question"}

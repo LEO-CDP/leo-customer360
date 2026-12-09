@@ -146,13 +146,14 @@ def support_ask(payload: SupportAskRequest, request: Request, db: Session = Depe
     if len(profile_ids) == 1 and answer and not result.get("clarify"):
         contact_id = _log_contact(db, tenant_id, user_id, profile_ids[0], answer)
 
+    found = bool(result.get("found", True))
     return SupportAskResponse(
         answer=answer,
-        found=bool(result.get("found", True)),
+        found=found,
         status=str(result.get("status") or ("answered" if result.get("found", True) else "not_found")),
         missing=[str(m) for m in result.get("missing") or []],
         clarify=result.get("clarify"),
-        sources=result.get("sources") or [],
+        sources=(result.get("sources") or []) if found else [],
         identity=(
             "not_provided" if not identity else "matched" if len(profile_ids) == 1
             else "ambiguous" if len(profile_ids) > 1 else "not_found"

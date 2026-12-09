@@ -128,6 +128,7 @@ and inspect the returned counts.
 
 ## Notes
 
+- **Search scopes:** all of `docs/` is indexed (minus `.documentignore` and drafts), and each caller searches its own part. `/ask` with a valid `X-Internal-Auth` (the in-app assistant) searches `pages/` and `data-sources/` only and runs the intent step; public `/ask` (the docs-website chatbot) searches everything except `playbooks/`; `/playbook/ask` searches `playbooks/` only. `/search` is public and uses the docs-website scope. The docs-website chatbot therefore covers `docs/` only, not `.md` files elsewhere in the repo.
 - **Idempotent enrich:** a content hash per chunk skips unchanged chunks. A missing or empty corpus is rejected and cannot prune the existing index. Changing embedding provider/model/dimension requires a matching vector dimension and a full rebuild of `rag.doc_chunks`; vectors from different embedding models are not interchangeable, even at the same dimension.
 - **Hybrid retrieval:** `HYBRID_SEARCH_ENABLED=true` combines vector candidates with up to `KEYWORD_SEARCH_TOP_N` exact-term candidates. `RRF_RANK_CONSTANT` controls how quickly rank influence decays. Run `python -m src.enrich` once after deploying this version so existing rows receive the generated FTS values and GIN index.
 - **Independent providers:** `DOCS_EMBEDDING_PROVIDER` and `DOCS_LLM_PROVIDER` each accept `openai`, `gemini`, or `local`; reranking accepts `openai` or `local`. Provider names also accept `google`, `google_gemini`, and `google-gemini` as aliases for Gemini.

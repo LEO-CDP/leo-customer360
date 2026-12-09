@@ -106,6 +106,11 @@ class AssistantAskTests(_AskHarness):
             context_title="Customer profile on screen", view=None, dialog=None, history=None, summary=None, recalled_turn=None,
         )
 
+    def test_a_not_found_answer_returns_no_sources(self):
+        response, _ = self._ask(docs={**DOCS_ANSWER, "found": False, "status": "not_found"})
+        data = response.json()
+        self.assertEqual((data["found"], data["sources"]), (False, []))
+
     def test_the_basis_line_is_passed_through_and_absent_when_unknown(self):
         response, _ = self._ask(docs={**DOCS_ANSWER, "basis": {"page_guide": True, "profile_data": False}})
         self.assertEqual(
