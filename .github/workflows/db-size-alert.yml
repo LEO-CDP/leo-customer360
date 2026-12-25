@@ -1,0 +1,108 @@
+name: DB size alert
+
+# Checks the shared Postgres (vDB) data size against the volume size every 6h and alerts
+# Telegram + email when it crosses a threshold, BEFORE the disk fills and Postgres stops
+# (that is what took the UAT API/ads down in 2026-12). Runs the check inside the dagster pod
+# (the DB is private): kubectl exec -i deploy/dagster -- python3 - size ... < the script.
+#
+# Config:
+#   secrets.VKS_KUBECONFIG                          cluster access (environment: uat)
+#   secrets.TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID   alert destination
+#   secrets.BREVO_SMTP_LOGIN / BREVO_SMTP_KEY / BREVO_SENDER_EMAIL   email (same as ci.yml)
+#   vars.DB_ALERT_EMAIL_TO                          recipient(s); unset => Telegram only
+#   vars.DB_VOLUME_GB                               vDB volume size in GB (default 30) — bump after a resize
+#   vars.DB_WARN_PCT / DB_CRIT_PCT                  thresholds (default 70 / 85)
+#
+# Noise control: `crit` alerts on every run (every 6h); `warn` alerts once a day (the 01:xx UTC run).
+
+on:
+  schedule:
+    - cron: '17 1,7,13,19 * * *'
+  workflow_dispatch:
+    inputs:
+      force_alert:
+        description: "Send the alert even when the level is ok (to test Telegram/email wiring)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: db-size-alert
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check DB size vs volume
+    runs-on: ubuntu-latest
+    environment: uat
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.32.9
+
+      - name: Measure
+        id: size
+        env:
+          VKS_KUBECONFIG: ${{ secrets.VKS_KUBECONFIG }}
+          VOLUME_GB: ${{ vars.DB_VOLUME_GB || '30' }}
+          WARN_PCT: ${{ vars.DB_WARN_PCT || '70' }}
+          CRIT_PCT: ${{ vars.DB_CRIT_PCT || '85' }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_alert || 'false' }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$VKS_KUBECONFIG" > "$RUNNER_TEMP/kubeconfig.yaml"; chmod 600 "$RUNNER_TEMP/kubeconfig.yaml"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig.yaml"
+          out=$(kubectl -n customer360 exec -i deploy/dagster -- python3 - size \
+                  --volume-gb "$VOLUME_GB" --warn-pct "$WARN_PCT" --crit-pct "$CRIT_PCT" \
+                  < customer360-backend/scripts/dagster_db_maintenance.py)
+          echo "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+          level=$(printf '%s\n' "$out" | sed -n 's/^LEVEL=//p')
+          alert=false
+          [ "$level" = "crit" ] && alert=true
+          [ "$level" = "warn" ] && [ "$(date -u +%H)" = "01" ] && alert=true
+          [ "$FORCE" = "true" ] && alert=true
+          {
+            echo "level=$level"
+            echo "alert=$alert"
+            echo "text<<ALERT_EOF"
+            echo "UAT Postgres disk usage: ${level^^}"
+            echo ""
+            printf '%s\n' "$out" | sed '/^LEVEL=/d'
+            echo ""
+            echo "Fix: run 'DB maintenance (Dagster logs)' (cleanup), or resize the vDB volume."
+            echo "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "ALERT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Alert Telegram
+        if: ${{ steps.size.outputs.alert == 'true' }}
+        uses: ./.github/actions/telegram-notify
+        with:
+          bot-token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat-id: ${{ secrets.TELEGRAM_CHAT_ID }}
+          status: ${{ steps.size.outputs.level == 'crit' && 'failure' || 'warning' }}
+          message: ${{ steps.size.outputs.text }}
+
+      - name: Alert email
+        if: ${{ steps.size.outputs.alert == 'true' && vars.DB_ALERT_EMAIL_TO != '' }}
+        uses: dawidd6/action-send-mail@v4
+        with:
+          server_address: smtp-relay.brevo.com
+          server_port: 587
+          secure: false
+          username: ${{ secrets.BREVO_SMTP_LOGIN }}
+          password: ${{ secrets.BREVO_SMTP_KEY }}
+          subject: "[${{ steps.size.outputs.level }}] UAT Postgres disk usage"
+          to: ${{ vars.DB_ALERT_EMAIL_TO }}
+          from: ${{ secrets.BREVO_SENDER_EMAIL }}
+          body: ${{ steps.size.outputs.text }}
+
+      - name: Fail the run on crit
+        if: ${{ steps.size.outputs.level == 'crit' }}
+        run: exit 1
