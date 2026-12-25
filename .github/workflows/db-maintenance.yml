@@ -1,0 +1,80 @@
+name: DB maintenance (Dagster logs)
+
+# Daily prune of Dagster `event_logs` / `job_ticks` older than N days, then VACUUM.
+# Why: Dagster's event_logs grew to ~10 GB and filled the shared vDB volume (Postgres stopped).
+#
+# The DB is private (10.100.1.3), so this runs the script INSIDE the dagster pod:
+#   kubectl exec -i deploy/dagster -- python3 - cleanup ... < customer360-backend/scripts/dagster_db_maintenance.py
+# UAT only (same VKS cluster as admin-uat.yml).
+#
+# Config:
+#   secrets.VKS_KUBECONFIG                          cluster access (environment: uat)
+#   secrets.TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID   failure alert
+#   vars.DB_LOG_RETENTION_DAYS                      default 14
+
+on:
+  schedule:
+    - cron: '0 19 * * *'   # 02:00 ICT daily (quiet hours)
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: "Delete rows older than this many days (blank = vars.DB_LOG_RETENTION_DAYS or 14)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Dry-run: only count what would be deleted"
+        type: boolean
+        default: true
+      vacuum_full:
+        description: "VACUUM FULL (returns disk to the OS; takes an exclusive lock on the two tables for the duration)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: db-maintenance
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    name: Prune Dagster logs + VACUUM
+    runs-on: ubuntu-latest
+    environment: uat
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.32.9    # matches the VKS control plane (same pin as admin-uat.yml)
+
+      - name: Prune + VACUUM
+        env:
+          VKS_KUBECONFIG: ${{ secrets.VKS_KUBECONFIG }}
+          # Scheduled runs have no inputs: they really delete. Manual runs default to dry-run.
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          VACUUM_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.vacuum_full || 'false' }}
+          RETENTION: ${{ inputs.retention_days || vars.DB_LOG_RETENTION_DAYS || '14' }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$VKS_KUBECONFIG" > "$RUNNER_TEMP/kubeconfig.yaml"; chmod 600 "$RUNNER_TEMP/kubeconfig.yaml"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig.yaml"
+          args=(cleanup --retention-days "$RETENTION")
+          [ "$DRY_RUN" = "true" ] || args+=(--execute)
+          [ "$VACUUM_FULL" = "true" ] && args+=(--vacuum-full)
+          kubectl -n customer360 exec -i deploy/dagster -- python3 - "${args[@]}" \
+            < customer360-backend/scripts/dagster_db_maintenance.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Alert Telegram on failure
+        if: ${{ failure() }}
+        uses: ./.github/actions/telegram-notify
+        with:
+          bot-token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat-id: ${{ secrets.TELEGRAM_CHAT_ID }}
+          status: failure
+          message: |
+            Dagster DB maintenance FAILED (uat). Logs are no longer being pruned.
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
