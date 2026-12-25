@@ -11,7 +11,7 @@ name: DB size alert
 #   secrets.BREVO_SMTP_LOGIN / BREVO_SMTP_KEY / BREVO_SENDER_EMAIL   email (same as ci.yml)
 #   vars.DB_ALERT_EMAIL_TO                          recipient(s); unset => Telegram only
 #   vars.DB_VOLUME_GB                               vDB volume size in GB (default 30) — bump after a resize
-#   vars.DB_WARN_PCT / DB_CRIT_PCT                  thresholds (default 70 / 85)
+#   vars.DB_WARN_PCT / DB_CRIT_PCT                  thresholds (default 70 / 90)
 #
 # Noise control: `crit` alerts on every run (every 6h); `warn` alerts once a day (the 01:xx UTC run).
 
@@ -52,7 +52,7 @@ jobs:
           VKS_KUBECONFIG: ${{ secrets.VKS_KUBECONFIG }}
           VOLUME_GB: ${{ vars.DB_VOLUME_GB || '30' }}
           WARN_PCT: ${{ vars.DB_WARN_PCT || '70' }}
-          CRIT_PCT: ${{ vars.DB_CRIT_PCT || '85' }}
+          CRIT_PCT: ${{ vars.DB_CRIT_PCT || '90' }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_alert || 'false' }}
         run: |
           set -euo pipefail

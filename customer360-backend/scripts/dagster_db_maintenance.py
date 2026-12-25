@@ -7,7 +7,7 @@ Why: on 2026-12 the shared vDB instance filled its 20 GB volume (Dagster `event_
 Runs INSIDE the dagster pod (it already has DB_HOST/DB_PORT/DB_USER/DB_PASSWORD and psycopg2;
 the DB is private, so CI reaches it via `kubectl exec -i deploy/dagster -- python3 - ...`):
 
-  python3 dagster_db_maintenance.py size    --volume-gb 30 --warn-pct 70 --crit-pct 85
+  python3 dagster_db_maintenance.py size    --volume-gb 30 --warn-pct 70 --crit-pct 90
   python3 dagster_db_maintenance.py cleanup --retention-days 14            # dry-run (default)
   python3 dagster_db_maintenance.py cleanup --retention-days 14 --execute  # really delete
   python3 dagster_db_maintenance.py cleanup --retention-days 14 --execute --vacuum-full
@@ -154,7 +154,7 @@ def main():
     s = sub.add_parser("size", help="report DB size vs volume and a LEVEL line")
     s.add_argument("--volume-gb", type=float, required=True)
     s.add_argument("--warn-pct", type=float, default=70)
-    s.add_argument("--crit-pct", type=float, default=85)
+    s.add_argument("--crit-pct", type=float, default=90)
     s.set_defaults(fn=cmd_size)
     c = sub.add_parser("cleanup", help="prune old event_logs / job_ticks, then VACUUM")
     c.add_argument("--retention-days", type=int, default=14)
