@@ -65,6 +65,8 @@ jobs:
           args=(cleanup --retention-days "$RETENTION")
           [ "$DRY_RUN" = "true" ] || args+=(--execute)
           [ "$VACUUM_FULL" = "true" ] && args+=(--vacuum-full)
+          # A CD deploy replaces the dagster pod (image pull took ~8 min); exec during it fails with "container not found".
+          kubectl -n customer360 rollout status deploy/dagster --timeout=12m
           kubectl -n customer360 exec -i deploy/dagster -- python3 - "${args[@]}" \
             < customer360-backend/scripts/dagster_db_maintenance.py | tee -a "$GITHUB_STEP_SUMMARY"
 
