@@ -37,7 +37,7 @@ jobs:
     name: Check DB size vs volume
     runs-on: ubuntu-latest
     environment: uat
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +58,8 @@ jobs:
           set -euo pipefail
           printf '%s' "$VKS_KUBECONFIG" > "$RUNNER_TEMP/kubeconfig.yaml"; chmod 600 "$RUNNER_TEMP/kubeconfig.yaml"
           export KUBECONFIG="$RUNNER_TEMP/kubeconfig.yaml"
+          # A CD deploy replaces the dagster pod (image pull took ~8 min); exec during it fails with "container not found".
+          kubectl -n customer360 rollout status deploy/dagster --timeout=12m
           out=$(kubectl -n customer360 exec -i deploy/dagster -- python3 - size \
                   --volume-gb "$VOLUME_GB" --warn-pct "$WARN_PCT" --crit-pct "$CRIT_PCT" \
                   < customer360-backend/scripts/dagster_db_maintenance.py)
