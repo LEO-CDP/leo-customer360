@@ -2632,6 +2632,17 @@ CREATE INDEX IF NOT EXISTS idx_sys_data_source_tenant ON customer360.sys_data_so
 -- Optimized index for filtering active data sources in the UI
 CREATE INDEX IF NOT EXISTS idx_sys_data_source_status ON customer360.sys_data_source(tenant_id, status);
 
+-- Tracking files already added to crm_campaign_performance_daily, so a retried
+-- file counts once. events_counted is the position of the last counted event.
+CREATE TABLE IF NOT EXISTS customer360.crm_campaign_performance_files (
+    tenant_id UUID NOT NULL REFERENCES customer360.sys_tenant(tenant_id),
+    data_source_id UUID NOT NULL REFERENCES customer360.sys_data_source(data_source_id) ON DELETE CASCADE,
+    object_key TEXT NOT NULL,
+    events_counted BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, data_source_id, object_key)
+);
+
 -- ============================================================================
 -- cdp_profile_merge_history: audit trail of master-to-master profile merges
 -- ============================================================================
@@ -6095,6 +6106,7 @@ DECLARE
         'sys_assistant_message',
         'crm_campaign',
         'crm_campaign_performance_daily',
+        'crm_campaign_performance_files',
         'crm_campaign_experiments',
         'crm_campaign_experiment_variants',
         'crm_campaign_member',

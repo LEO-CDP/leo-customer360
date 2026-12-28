@@ -15,6 +15,10 @@ backend architecture document.
 
 The job uses bounded source/object batches, Redis leases, and persistent
 per-source checkpoints so retries do not double-count processed objects.
+Campaign daily numbers do not depend on Redis: `crm_campaign_performance_files`
+stores how far each file was counted, in the same transaction as the numbers.
+Keep its rows as long as the raw files exist. To rebuild the numbers from raw
+files, delete the matching rows there too.
 
 ## Package layout
 

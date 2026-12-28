@@ -2699,6 +2699,22 @@ INSERT INTO customer360.sys_schema_upgrade_history (upgrade_key) VALUES ('legacy
 \else
 \echo Legacy database upgrade already applied.
 \endif
+-- Counted tracking files, also independent of the historical bootstrap marker.
+-- Keep in step with database-schema.sql.
+CREATE TABLE IF NOT EXISTS customer360.crm_campaign_performance_files (
+    tenant_id UUID NOT NULL REFERENCES customer360.sys_tenant(tenant_id),
+    data_source_id UUID NOT NULL REFERENCES customer360.sys_data_source(data_source_id) ON DELETE CASCADE,
+    object_key TEXT NOT NULL,
+    events_counted BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, data_source_id, object_key)
+);
+ALTER TABLE customer360.crm_campaign_performance_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer360.crm_campaign_performance_files FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_policy ON customer360.crm_campaign_performance_files;
+CREATE POLICY tenant_policy ON customer360.crm_campaign_performance_files
+    USING (tenant_id = NULLIF(btrim(current_setting('app.tenant_id', true)), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(btrim(current_setting('app.tenant_id', true)), '')::uuid);
 -- This constraint is independent of the historical bootstrap marker.
 DO $$
 BEGIN

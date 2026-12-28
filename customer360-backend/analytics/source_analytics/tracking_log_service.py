@@ -357,6 +357,8 @@ class TrackingLogAggregationService:
                     source_connection,
                     tenant_id,
                     normalized_event,
+                    object_key,
+                    event_count,
                 )
         finally:
             close = getattr(body, "close", None)
