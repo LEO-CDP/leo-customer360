@@ -49,3 +49,7 @@ load_from:
   - python_file:
       relative_path: campaign_activation/dagster_defs.py
       location_name: campaign_activation
+  # Maintenance: database cleanup, persona archive, storage check and alerts.
+  - python_file:
+      relative_path: maintenance/dagster_defs.py
+      location_name: maintenance

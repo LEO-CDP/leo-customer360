@@ -167,8 +167,18 @@ jobs:
           AGENT_API_TOKEN: ${{ secrets.AGENT_API_TOKEN }}   # shared bearer token: agent /plan/* auth == customer360-api sender
           DOCS_OPENAI_API_KEY: ${{ secrets.DOCS_OPENAI_API_KEY }}   # docs-vector-search OpenAI embeddings + LLM
           DOCS_INTERNAL_AUTH_SECRET: ${{ secrets.DOCS_INTERNAL_AUTH_SECRET }}   # shared by the frontend /ai proxy and docs-vector-search
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}   # `frontend` step: API error digest -> Telegram (same secrets as the CI notifier)
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}   # `frontend` step: API error digest -> Telegram (same secrets as the CI notifier); `backend` step: maintenance alerts
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ALERT_EMAIL_TO: ${{ vars.DB_ALERT_EMAIL_TO }}   # `backend` step: maintenance alert recipients; unset => Telegram only
+          BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}   # `backend` step: nightly backup bucket; unset => <S3 bucket>-backup
+          BACKUP_S3_ENDPOINT_URL: ${{ vars.BACKUP_S3_ENDPOINT_URL }}   # `backend` step: backup in another region; unset => main S3 settings
+          BACKUP_S3_REGION: ${{ vars.BACKUP_S3_REGION }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          DB_VOLUME_GB: ${{ vars.DB_VOLUME_GB }}   # `backend` step: vDB volume size; unset => 30
+          DB_LOG_RETENTION_DAYS: ${{ vars.DB_LOG_RETENTION_DAYS }}   # `backend` step: Dagster log cleanup; unset => 14
+          DB_RUN_RETENTION_DAYS: ${{ vars.DB_RUN_RETENTION_DAYS }}   # `backend` step: Dagster run cleanup; unset => 30
+          ARCHIVE_STORAGE_CLASS: ${{ vars.ARCHIVE_STORAGE_CLASS }}   # `backend` step: persona archive storage class; unset => no transition rule
           ERROR_COLLECTOR_LINK_TEMPLATE: ${{ vars.ERROR_COLLECTOR_LINK_TEMPLATE }}   # `frontend` step: optional per-error link, {method} {path} {status}
           ERROR_COLLECTOR_BATCH_SIZE: ${{ vars.ERROR_COLLECTOR_BATCH_SIZE }}   # `frontend` step: optional; unset => 10
           PORTAINER_ADMIN_PASSWORD: ${{ secrets.PORTAINER_ADMIN_PASSWORD }}   # monitoring step: auto-registers Portainer agent envs

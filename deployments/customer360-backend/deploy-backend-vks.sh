@@ -146,6 +146,8 @@ GHCR_TOKEN="${GHCR_PULL_TOKEN:-${GHCR_TOKEN:-${GITHUB_TOKEN:-}}}"
 GEN="$MANIFESTS/generated/$ENV"
 rm -rf "$GEN"; mkdir -p "$GEN"
 umask 077
+# Maintenance (Dagster) settings: written only when set; one line each (a newline would corrupt the env file).
+opt_env() { local v; for v in "$@"; do [[ -z "${!v:-}" ]] || printf '%s=%s\n' "$v" "${!v//[$'\r\n']/ }"; done; }
 {
   echo "DB_HOST=$DB_HOST"; echo "DB_PORT=$DB_PORT"; echo "DB_NAME=$DB_NAME"; echo "DB_USER=$DB_USER"; echo "DB_SCHEMA=${DB_SCHEMA:-customer360}"
   echo "DAGSTER_PG_DB=$DAGSTER_PG_DB"
@@ -169,6 +171,8 @@ umask 077
   else
     echo "EMAIL_DISPATCH_ADAPTER=mock"; echo ">> Email: dispatch = mock (no ../server/smtp.$ENV.env)" >&2
   fi
+  opt_env ALERT_EMAIL_TO DB_VOLUME_GB DB_LOG_RETENTION_DAYS DB_RUN_RETENTION_DAYS ARCHIVE_STORAGE_CLASS
+  opt_env BACKUP_S3_BUCKET BACKUP_S3_ENDPOINT_URL BACKUP_S3_REGION
 } > "$GEN/config.env"
 {
   echo "DB_PASSWORD=$DB_PASS"
@@ -182,6 +186,8 @@ umask 077
     ( set -a; . "../server/smtp.$ENV.env"; [[ -f "../server/smtp.$ENV.local.env" ]] && . "../server/smtp.$ENV.local.env"
       echo "SMTP_PASSWORD=${BREVO_SMTP_PASSWORD:-${SMTP_PASSWORD:-}}" )
   fi
+  opt_env TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID # maintenance alerts
+  opt_env BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY
 } > "$GEN/secret.env"
 
 if [[ "$IMAGE" == *@* ]]; then IMG_LINE="    newName: ${IMAGE%@*}

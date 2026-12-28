@@ -852,12 +852,13 @@ class PersonaComputation:
     features: List[Dict[str, Any]] = field(default_factory=list)
 
 
-def compute_persona(master_profile: Dict[str, Any]) -> PersonaComputation:
+def compute_persona(master_profile: Dict[str, Any], *, with_text: bool = True) -> PersonaComputation:
     """Pure function: derives every persona field from an already-resolved
     ``cdp_master_profiles`` row snapshot. No DB access -- the only I/O is the
     optional, never-raising LLM calls inside persona.py's
     generate_persona_name/generate_persona_summary. Fully unit-testable
-    without a database."""
+    without a database. ``with_text=False`` leaves persona_name/persona_summary
+    empty and so makes no LLM call."""
     domain = (master_profile.get("domain") or "_").lower()
     is_web_visitor = is_web_visitor_profile(master_profile)
     lifecycle_stage = master_profile.get("lifecycle_stage")
@@ -898,7 +899,7 @@ def compute_persona(master_profile: Dict[str, Any]) -> PersonaComputation:
         "media_source": master_profile.get("preferred_channel"),
         "source_system": (master_profile.get("source_systems") or [None])[0],
     }
-    persona_name = generate_persona_name(seed_profile)
+    persona_name = generate_persona_name(seed_profile) if with_text else ""
 
     # Read via the `persona` module namespace (not copied bindings) so that
     # monkeypatching persona.LEO_GOOGLE_GENAI_API_KEY in tests -- the same thing
@@ -919,11 +920,13 @@ def compute_persona(master_profile: Dict[str, Any]) -> PersonaComputation:
         "relationship_score": scores["relationship"],
         "risk_score": scores["risk"],
     }
-    persona_summary = (
-        "Anonymous web visitor with page-view and click activity."
-        if is_web_visitor
-        else generate_persona_summary(summary_stats)
-    )
+    persona_summary = ""
+    if with_text:
+        persona_summary = (
+            "Anonymous web visitor with page-view and click activity."
+            if is_web_visitor
+            else generate_persona_summary(summary_stats)
+        )
 
     return PersonaComputation(
         persona_code=persona_code,
@@ -946,6 +949,54 @@ def compute_persona(master_profile: Dict[str, Any]) -> PersonaComputation:
         lifecycle_stage=lifecycle_stage,
         match_score=round(confidence_score, 4),
         features=_build_features(master_profile),
+    )
+
+
+# Stored values that make a persona "materially" different, with how far a
+# number may move before it counts. The margin absorbs Python/Postgres rounding
+# and the loyalty score's daily tenure creep; it is measured against the stored
+# version, so slow drift still saves a new one eventually. The shared archetype
+# name/summary and raw features (tenure/recency day counters) are left out.
+_MATERIAL_NUMERIC_TOLERANCES = {
+    "match_score": 0.005,
+    "confidence_score": 0.005,
+    "persona_score": 0.5,
+    "behavior_score": 0.5,
+    "engagement_score": 0.5,
+    "financial_score": 0.5,
+    "loyalty_score": 0.5,
+    "relationship_score": 0.5,
+    "risk_score": 0.5,
+}
+_MATERIAL_TEXT_COLUMNS = (
+    "persona_code",
+    "lifecycle_stage",
+    "customer_value_tier",
+    "risk_level",
+    "next_best_action",
+)
+
+
+def _is_persona_unchanged(
+    master_profile: Dict[str, Any], current: Dict[str, Any], computation: PersonaComputation
+) -> bool:
+    """True if the active persona already holds ``computation`` and the master
+    profile already points at it, i.e. there is nothing to write."""
+
+    def _close(old: Any, new: Any, tolerance: float) -> bool:
+        if old is None or new is None:
+            return old is new
+        return abs(float(old) - float(new)) < tolerance
+
+    return (
+        str(master_profile.get("current_persona_id")) == str(current["persona_id"])
+        and master_profile.get("persona_name") is not None
+        and master_profile.get("persona_summary") is not None
+        and all(current.get(col) == getattr(computation, col) for col in _MATERIAL_TEXT_COLUMNS)
+        and all(
+            _close(current.get(col), getattr(computation, col), tolerance)
+            for col, tolerance in _MATERIAL_NUMERIC_TOLERANCES.items()
+        )
     )
 
 
@@ -1015,6 +1066,7 @@ class PersonaResolutionEngine:
         query = f"""
             SELECT
                 {columns},
+                m.current_persona_id, m.persona_name, m.persona_summary,
                 dp.domain_attributes ->> 'membership_tier' AS membership_tier,
                 dp.domain_attributes ->> 'risk_segment' AS risk_segment,
                 dp.domain_attributes ->> 'kyc_status' AS kyc_status
@@ -1028,21 +1080,19 @@ class PersonaResolutionEngine:
             WHERE m.master_profile_id = %s AND m.tenant_id = %s;
         """
         params = (master_profile_id, tenant_id)
-        try:
-            rendered_query = cursor.mogrify(query, params).decode("utf-8")
-        except (AttributeError, TypeError):
-            rendered_query = f"{query.strip()} -- params={params!r}"
-        logger.info(
-            "Persona master profile lookup (app.tenant_id=%s):\n%s",
-            tenant_id,
-            rendered_query.strip(),
-        )
+        logger.debug("Persona master profile lookup (app.tenant_id=%s)", tenant_id)
         cursor.execute(query, params)
         return cursor.fetchone()
 
     def _fetch_current_persona(self, cursor, tenant_id, master_profile_id) -> Optional[Dict[str, Any]]:
         query = f"""
-            SELECT cp.persona_id, pa.persona_name, cp.persona_score
+            SELECT cp.persona_id, cp.persona_archetype_id, cp.computed_version,
+                   pa.persona_code, pa.persona_name,
+                   cp.match_score, cp.persona_score, cp.confidence_score,
+                   cp.behavior_score, cp.engagement_score, cp.financial_score,
+                   cp.loyalty_score, cp.relationship_score, cp.risk_score,
+                   cp.lifecycle_stage, cp.customer_value_tier, cp.risk_level,
+                   cp.next_best_action
             FROM {self._table('cdp_customer_personas')} cp
             JOIN {self._table('cdp_persona_archetypes')} pa
                 ON pa.persona_archetype_id = cp.persona_archetype_id
@@ -1279,12 +1329,14 @@ class PersonaResolutionEngine:
 
         old_score = _to_float(old_persona.get("persona_score"))
         score_delta = abs(old_score - computation.persona_score)
-        name_changed = old_persona.get("persona_name") != computation.persona_name
-        return name_changed or score_delta >= self.HISTORY_SCORE_DELTA_THRESHOLD
+        # Not persona_name: the archetype's name is shared and every match overwrites it.
+        code_changed = old_persona.get("persona_code") != computation.persona_code
+        return code_changed or score_delta >= self.HISTORY_SCORE_DELTA_THRESHOLD
 
     def resolve_persona(self, cursor, tenant_id, master_profile_id) -> Optional[Dict[str, Any]]:
         """Computes and persists a fresh persona snapshot for one master
-        profile. Returns a small summary dict on success, or ``None`` if the
+        profile; writes nothing if the active persona is materially unchanged.
+        Returns a small summary dict on success, or ``None`` if the
         profile could not be found OR anything failed along the way -- this
         method NEVER raises, so it is always safe to call from inside
         resolver.py's per-tenant transaction without risking a rollback of
@@ -1306,8 +1358,19 @@ class PersonaResolutionEngine:
                 )
                 return None
 
-            computation = compute_persona(master_profile)
+            # Compare without the LLM-generated text first, so unchanged profiles cost no LLM call.
+            computation = compute_persona(master_profile, with_text=False)
             old_persona = self._fetch_current_persona(cursor, tenant_id, master_profile_id)
+            if old_persona and _is_persona_unchanged(master_profile, old_persona, computation):
+                return {
+                    "persona_id": old_persona["persona_id"],
+                    "persona_archetype_id": old_persona["persona_archetype_id"],
+                    "persona_code": computation.persona_code,
+                    "persona_name": master_profile["persona_name"],
+                    "persona_score": _to_float(old_persona["persona_score"]),
+                    "computed_version": old_persona["computed_version"],
+                }
+            computation = compute_persona(master_profile)
             domain = master_profile.get("domain") or "_"
             persona_archetype_id = self._upsert_archetype(cursor, tenant_id, domain, computation)
             computed_version = self._next_computed_version(

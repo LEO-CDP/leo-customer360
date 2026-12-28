@@ -12,8 +12,9 @@ the DB is private, so CI reaches it via `kubectl exec -i deploy/dagster -- pytho
   python3 dagster_db_maintenance.py cleanup --retention-days 14 --execute  # really delete
   python3 dagster_db_maintenance.py cleanup --retention-days 14 --execute --vacuum-full
 
-Only `event_logs` and `job_ticks` are pruned. `runs`/`run_tags` are left alone (run history stays
-listed in the UI). Plain VACUUM runs after each prune (no long lock, reuses space so the table
+`event_logs` and `job_ticks` are pruned after --retention-days. `runs` are pruned after
+--run-retention-days (default 30), finished ones only (SUCCESS/FAILURE/CANCELED); `run_tags` go with
+them (ON DELETE CASCADE). Plain VACUUM runs after each prune (no long lock, reuses space so the table
 stops growing); VACUUM FULL (returns space to the OS, takes an exclusive lock) only on request.
 """
 import argparse
@@ -25,6 +26,8 @@ import psycopg2
 DAGSTER_DB = os.environ.get("DAGSTER_PG_DB", "dagster")
 # table -> timestamp column. Both have a monotonically increasing integer PK `id`.
 PRUNE_TABLES = {"event_logs": "timestamp", "job_ticks": "timestamp"}
+# Only these runs are ever deleted; anything unfinished or unknown is kept, however old.
+FINISHED_STATUSES = ["SUCCESS", "FAILURE", "CANCELED"]
 
 
 def connect(dbname, autocommit=False):
@@ -73,8 +76,11 @@ def cmd_size(args):
     # reading volumeUsed from the vDB API if that gap ever matters.
 
 
-def prune(conn, table, ts_col, retention_days, batch, execute):
-    """Delete rows older than the cutoff in id-range batches. Returns rows deleted (or counted)."""
+def prune(conn, table, ts_col, retention_days, batch, execute, statuses=None):
+    """Delete rows older than the cutoff in id-range batches. Returns rows deleted (or counted).
+
+    With `statuses`, only rows in one of them (and themselves older than the cutoff) are touched.
+    """
     cur = conn.cursor()
     # Dagster stores naive UTC timestamps. There is no index on the timestamp column, and a seq
     # scan of a 10 GB table on a 200-IOPS volume takes many minutes, so find the cutoff id by
@@ -107,7 +113,18 @@ def prune(conn, table, ts_col, retention_days, batch, execute):
             hi = mid - 1
     cutoff_id = lo
     conn.commit()
+    extra, params = "", ()
+    if statuses:
+        # The timestamp is re-checked per row: historical runs can have ids out of time order.
+        extra, params = f" and status = any(%s) and {ts_col} < %s", (statuses, cutoff)
     if not execute:
+        if statuses:  # the id range includes kept rows, so count; `runs` is small enough for that
+            cur.execute(f"select count(*) from {table} where id between %s and %s{extra}",
+                        (low, cutoff_id, *params))
+            n = cur.fetchone()[0]
+            conn.commit()
+            print(f"{table}: DRY-RUN would delete {n} finished rows (older than {cutoff:%Y-%m-%d})")
+            return n
         # shortcut: id-range estimate (<= actual rows if ids have gaps), because an exact count(*)
         # over millions of rows takes minutes on this 200-IOPS volume; fine for a dry-run.
         n = cutoff_id - low + 1
@@ -118,7 +135,7 @@ def prune(conn, table, ts_col, retention_days, batch, execute):
     start = low
     while start <= cutoff_id:
         end = min(start + batch - 1, cutoff_id)
-        cur.execute(f"delete from {table} where id between %s and %s", (start, end))
+        cur.execute(f"delete from {table} where id between %s and %s{extra}", (start, end, *params))
         deleted += cur.rowcount
         conn.commit()  # short transactions: no long locks, WAL stays bounded
         start = end + 1
@@ -129,17 +146,22 @@ def prune(conn, table, ts_col, retention_days, batch, execute):
 def cmd_cleanup(args):
     if args.retention_days < 1:
         sys.exit("refusing retention-days < 1")
+    if args.run_retention_days < args.retention_days:  # also covers < 1
+        sys.exit("refusing run-retention-days shorter than retention-days")
     conn = connect(DAGSTER_DB)
     total = 0
     for table, ts_col in PRUNE_TABLES.items():
         total += prune(conn, table, ts_col, args.retention_days, args.batch, args.execute)
+    # create_timestamp looks like local time (UTC+7), not UTC; 7h does not matter at this retention.
+    total += prune(conn, "runs", "create_timestamp", args.run_retention_days, args.batch,
+                   args.execute, statuses=FINISHED_STATUSES)
     conn.close()
     if not args.execute:
         print("dry-run only; pass --execute to delete")
         return
     vac = connect(DAGSTER_DB, autocommit=True)  # VACUUM cannot run inside a transaction
     cur = vac.cursor()
-    for table in PRUNE_TABLES:
+    for table in (*PRUNE_TABLES, "runs", "run_tags"):
         stmt = f"VACUUM ({'FULL, ' if args.vacuum_full else ''}ANALYZE) {table}"
         print(stmt)
         cur.execute(stmt)
@@ -156,8 +178,9 @@ def main():
     s.add_argument("--warn-pct", type=float, default=70)
     s.add_argument("--crit-pct", type=float, default=90)
     s.set_defaults(fn=cmd_size)
-    c = sub.add_parser("cleanup", help="prune old event_logs / job_ticks, then VACUUM")
+    c = sub.add_parser("cleanup", help="prune old event_logs / job_ticks / finished runs, then VACUUM")
     c.add_argument("--retention-days", type=int, default=14)
+    c.add_argument("--run-retention-days", type=int, default=30, help="finished runs; >= retention-days")
     c.add_argument("--batch", type=int, default=20000, help="ids deleted per transaction")
     c.add_argument("--execute", action="store_true", help="really delete (default is dry-run)")
     c.add_argument("--vacuum-full", action="store_true", help="VACUUM FULL: reclaim disk, exclusive lock")

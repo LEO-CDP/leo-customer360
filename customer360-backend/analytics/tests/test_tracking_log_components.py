@@ -58,14 +58,21 @@ class StateRedis:
         if "DEL" in script:
             self.locked_keys.discard(args[0])
             return 1
-        return self.eval_results.pop(0) if self.eval_results else 1
+        checkpoint_key = args[1]
+        if self.eval_results:
+            result = self.eval_results.pop(0)
+        else:
+            result = 0 if checkpoint_key in self.values else 1
+        if result:
+            self.values[checkpoint_key] = args[2]
+        return result
 
     def scan_iter(self, match):
         prefix = match.removesuffix("*")
         return (key for key in self.states if key.startswith(prefix))
 
     def exists(self, key):
-        return int(key in self.locked_keys)
+        return int(key in self.locked_keys or key in self.values)
 
 
 def test_event_service_streams_fallback_timestamps_from_object_partition():
@@ -329,4 +336,136 @@ def test_tracking_service_rescans_active_receive_hour():
         "events/2026-09-18-12/old-batch.jsonl.gz",
     )
 
-    assert service._source_start_after("source-1") is None
+    assert service._source_start_after("source-1") == "events/2026-09-18-11"
+
+
+class ListingS3:
+    """Fake S3 that honours Prefix and StartAfter like list_objects_v2."""
+
+    def __init__(self, *keys):
+        self.keys = set(keys)
+        self.listed = []
+        self.get_keys = []
+
+    def get_paginator(self, _name):
+        return self
+
+    def paginate(self, Bucket, Prefix="", StartAfter=""):
+        self.listed = sorted(
+            key for key in self.keys if key.startswith(Prefix) and key > StartAfter
+        )
+        return [{"Contents": [{"Key": key} for key in self.listed]}]
+
+    def get_object(self, Bucket, Key):
+        self.get_keys.append(Key)
+        return {
+            "Body": BytesIO(
+                b'{"event_id":"11111111-1111-1111-1111-111111111111",'
+                b'"payload":{"event_name":"page_view","user_id":"User-1"}}\n'
+            )
+        }
+
+
+def build_service(s3, redis_client, current_hour="2026-09-18-12"):
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value.rowcount = 1
+    repository = MagicMock()
+    service = TrackingLogAggregationService(
+        settings=AnalyticsSettings.from_environment(),
+        s3_client=s3,
+        redis_client=redis_client,
+        db_connection=connection,
+        source_loader=MagicMock(return_value=[("source-1", "tenant-1")]),
+        database_connector=MagicMock(),
+        dao_session_factory=lambda _tenant_id: MagicMock(),
+        raw_profile_repository_factory=lambda _session: repository,
+        clock=lambda: current_hour,
+    )
+    service.database.upsert_campaign_performance_event = MagicMock()
+    return service, repository
+
+
+def test_tracking_service_does_not_reprocess_a_checkpointed_file():
+    s3 = ListingS3("events/2026-09-18-12/b.jsonl")
+    redis_client = StateRedis()
+    service, repository = build_service(s3, redis_client)
+    service.run(data_source_limit=1, lock_acquired=True)
+    s3.get_keys.clear()
+    repository.reset_mock()
+    service.database.upsert_campaign_performance_event.reset_mock()
+
+    summary = service.run(data_source_limit=1, lock_acquired=True)
+
+    assert s3.listed == ["events/2026-09-18-12/b.jsonl"]
+    assert s3.get_keys == []
+    repository.upsert_raw_profile.assert_not_called()
+    service.database.upsert_campaign_performance_event.assert_not_called()
+    assert summary["sources_processed"] == 1
+    assert summary["objects_processed"] == 0
+    assert summary["events_added"] == 0
+    state = redis_client.hgetall(service.state.source_state_key("source-1"))
+    assert state["status"] == "completed"
+    assert state["total_tracked_event_cache"] == "1"
+
+
+def test_tracking_service_picks_up_late_file_in_previous_hour():
+    s3 = ListingS3("events/2026-09-18-11/m.jsonl")
+    service, _repository = build_service(s3, StateRedis())
+    service.run(data_source_limit=1, lock_acquired=True)
+    s3.keys.add("events/2026-09-18-11/a.jsonl")
+    s3.get_keys.clear()
+
+    service.run(data_source_limit=1, lock_acquired=True)
+
+    assert s3.get_keys == ["events/2026-09-18-11/a.jsonl"]
+
+
+def test_tracking_service_active_hour_listing_excludes_older_days():
+    s3 = ListingS3(
+        "events/2026-09-16-12/old.jsonl",
+        "events/2026-09-18-12/new.jsonl",
+    )
+    service, _repository = build_service(s3, StateRedis())
+    service.state.save_source_cursor(
+        "source-1", "2026-09-18-12", "events/2026-09-18-12/new.jsonl"
+    )
+
+    service.run(data_source_limit=1, lock_acquired=True)
+
+    assert s3.listed == ["events/2026-09-18-12/new.jsonl"]
+
+
+@pytest.mark.parametrize(
+    "last_hour, expected",
+    [
+        ("2026-09-18-13", "events/2026-09-18-11"),
+        ("2026-09-17-13", "events/2026-09-17-13"),
+        ("2026-09-17-12", "events/cursor.jsonl"),
+        ("2026-09-10-00", "events/cursor.jsonl"),
+        ("not-an-hour", None),
+    ],
+)
+def test_tracking_service_start_after_by_cursor_age(last_hour, expected):
+    service, _repository = build_service(ListingS3(), StateRedis())
+    service.state.save_source_cursor("source-1", last_hour, "events/cursor.jsonl")
+
+    assert service._source_start_after("source-1") == expected
+
+
+def test_tracking_service_retries_a_file_whose_processing_failed():
+    s3 = ListingS3("events/2026-09-18-12/b.jsonl")
+    redis_client = StateRedis()
+    service, repository = build_service(s3, redis_client)
+    repository.upsert_raw_profile.side_effect = RuntimeError("database down")
+
+    with pytest.raises(RuntimeError, match="database down"):
+        service.run(data_source_limit=1, lock_acquired=True)
+
+    assert not service.state.is_processed(
+        "data-tracking-source-1", "events/2026-09-18-12/b.jsonl"
+    )
+    repository.upsert_raw_profile.side_effect = None
+
+    summary = service.run(data_source_limit=1, lock_acquired=True)
+
+    assert summary["objects_processed"] == 1

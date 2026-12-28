@@ -53,8 +53,9 @@ FROM python:3.12-slim-bookworm
 
 WORKDIR /app
 
+# postgresql-client: pg_dump / pg_restore for the backup job (bookworm ships 15, like the server).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libpq5 \
+ && apt-get install -y --no-install-recommends libpq5 postgresql-client \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /install /usr/local

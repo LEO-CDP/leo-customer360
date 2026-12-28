@@ -91,6 +91,7 @@ Local development, Docker Compose profiles, production deployment, and PostgreSQ
 - [Production Deployment Runbook](operations/production-deployment.md)
 - [Development Domain Configuration](operations/dev-example.com-configs.md)
 - [Database Operations & Backup Tools](operations/database/README.md)
+- [Storage Maintenance Guide](operations/database/storage-maintenance.md)
 
 ## Integration Q&A, Code Reviews & Research
 
