@@ -2699,6 +2699,22 @@ INSERT INTO customer360.sys_schema_upgrade_history (upgrade_key) VALUES ('legacy
 \else
 \echo Legacy database upgrade already applied.
 \endif
+-- Counted tracking files, also independent of the historical bootstrap marker.
+-- Keep in step with database-schema.sql.
+CREATE TABLE IF NOT EXISTS customer360.crm_campaign_performance_files (
+    tenant_id UUID NOT NULL REFERENCES customer360.sys_tenant(tenant_id),
+    data_source_id UUID NOT NULL REFERENCES customer360.sys_data_source(data_source_id) ON DELETE CASCADE,
+    object_key TEXT NOT NULL,
+    events_counted BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, data_source_id, object_key)
+);
+ALTER TABLE customer360.crm_campaign_performance_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer360.crm_campaign_performance_files FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_policy ON customer360.crm_campaign_performance_files;
+CREATE POLICY tenant_policy ON customer360.crm_campaign_performance_files
+    USING (tenant_id = NULLIF(btrim(current_setting('app.tenant_id', true)), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(btrim(current_setting('app.tenant_id', true)), '')::uuid);
 -- This constraint is independent of the historical bootstrap marker.
 DO $$
 BEGIN
@@ -2715,4 +2731,51 @@ BEGIN
             CHECK (platform IN ('meta_ads', 'google_ads', 'tiktok_ads', 'leo_ads'));
     END IF;
 END $$;
+-- Persona clean-up support, also independent of the historical bootstrap marker.
+-- Keep in step with database-schema.sql. The index serves the foreign key checks
+-- on current_persona_id when old persona versions are deleted.
+CREATE OR REPLACE FUNCTION customer360.sync_persona_archetype_match_count()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_archetype_id UUID;
+BEGIN
+    -- Deleting a non-active version cannot change the ACTIVE match count; skip
+    -- the COUNT so bulk clean-up of old versions stays cheap.
+    IF TG_OP = 'DELETE' AND OLD.is_active IS NOT TRUE THEN
+        RETURN NULL;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        v_archetype_id := OLD.persona_archetype_id;
+    ELSE
+        v_archetype_id := NEW.persona_archetype_id;
+    END IF;
+
+    UPDATE customer360.cdp_persona_archetypes
+    SET matched_profile_count = (
+        SELECT COUNT(DISTINCT master_profile_id)
+        FROM customer360.cdp_customer_personas
+        WHERE persona_archetype_id = v_archetype_id AND is_active = TRUE
+    )
+    WHERE persona_archetype_id = v_archetype_id;
+
+    -- Recompute the OLD archetype too when a row is re-pointed at a
+    -- different archetype via UPDATE.
+    IF TG_OP = 'UPDATE' AND OLD.persona_archetype_id IS DISTINCT FROM NEW.persona_archetype_id THEN
+        UPDATE customer360.cdp_persona_archetypes
+        SET matched_profile_count = (
+            SELECT COUNT(DISTINCT master_profile_id)
+            FROM customer360.cdp_customer_personas
+            WHERE persona_archetype_id = OLD.persona_archetype_id AND is_active = TRUE
+        )
+        WHERE persona_archetype_id = OLD.persona_archetype_id;
+    END IF;
+
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE INDEX IF NOT EXISTS idx_cdp_mp_current_persona ON customer360.cdp_master_profiles (current_persona_id)
+WHERE
+    current_persona_id IS NOT NULL;
 SELECT pg_advisory_unlock(hashtextextended('customer360.legacy_upgrade_through_018', 0));

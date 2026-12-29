@@ -1,7 +1,7 @@
 """Object-oriented orchestration for tracking-log analytics."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 from uuid import uuid4
 
@@ -214,6 +214,10 @@ class TrackingLogAggregationService:
                 if global_lease is not None:
                     global_lease.refresh()
                 self.state.refresh_source_lock(data_source_id, lock_token)
+                if self.state.is_processed(bucket, object_key):
+                    saw_checkpointed_object = True
+                    self.state.save_source_cursor(data_source_id, hour, object_key)
+                    continue
                 event_count, signatures = self._process_object(
                     raw_profile_repository,
                     source_connection,
@@ -357,6 +361,8 @@ class TrackingLogAggregationService:
                     source_connection,
                     tenant_id,
                     normalized_event,
+                    object_key,
+                    event_count,
                 )
         finally:
             close = getattr(body, "close", None)
@@ -366,16 +372,25 @@ class TrackingLogAggregationService:
 
     def _source_start_after(self, data_source_id: str) -> Optional[str]:
         start_after = self.state.get_source_cursor(data_source_id)
-        last_processed_hour = self.state.get_source_last_hour(data_source_id)
         prefix = f"{self.settings.event_raw_prefix}/"
-        # API batches are UUID-keyed within the active receive-hour prefix.
-        # A lexicographic StartAfter cursor can therefore hide a later object
-        # whose UUID sorts before the previously saved object.
-        if last_processed_hour == self.state.clock():
-            return None
         if not start_after or not start_after.startswith(prefix):
             return None
-        return start_after
+        hour_format = "%Y-%m-%d-%H"
+        try:
+            last_hour = datetime.strptime(
+                self.state.get_source_last_hour(data_source_id) or "", hour_format
+            )
+        except ValueError:
+            return None
+        current_hour = datetime.strptime(self.state.clock(), hour_format)
+        # 24h stays safely inside the 48h checkpoint lifetime, so re-listed
+        # files are still recognised as processed.
+        if current_hour - last_hour >= timedelta(hours=24):
+            return start_after
+        # API batches are UUID-keyed within the receive-hour folder, so a late
+        # object can sort before the saved one: rescan from the folder itself.
+        rescan_hour = min(last_hour, current_hour - timedelta(hours=1))
+        return f"{prefix}{rescan_hour.strftime(hour_format)}"
 
     def _iter_objects_for_metrics(
         self,

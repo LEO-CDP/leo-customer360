@@ -213,19 +213,19 @@ particular deployed database, which can differ because of migrations.
 
 | Scope | Logical tables | Child partitions | Ordinary views | Materialized views |
 | --- | ---: | ---: | ---: | ---: |
-| Canonical `customer360` DDL | **71** | **15** | **3** | **0** |
+| Canonical `customer360` DDL | **72** | **15** | **3** | **0** |
 | Separate [`data-view-for-llm.sql`](data-view-for-llm.sql) | 0 | 0 | 0 | 2 |
 | Separate [`leo_ads` DDL](../customer360-promotions/sql-scripts/db-schema-init.sql) | 24 | 2 | 1 | 0 |
-| **Combined, if all scripts are applied** | **95** | **17** | **4** | **2** |
+| **Combined, if all scripts are applied** | **96** | **17** | **4** | **2** |
 
-The canonical DDL therefore declares 86 table relations when the 15 physical
+The canonical DDL therefore declares 87 table relations when the 15 physical
 partitions are included. Views, materialized views, indexes, and functions
 are not counted as tables.
 
 The following capability counts cover **distinct `customer360` logical tables
 explicitly listed in that capability's inventory**, not every table the
 capability may use. A table shared by multiple groups is counted once in each
-group but once in the 71-table unique total. Consequently, the 75 table
+group but once in the 72-table unique total. Consequently, the 76 table
 references in the capability rows are not additive. The promotions group
 has no tables in the canonical DDL; its independently defined 24 `leo_ads`
 tables are shown separately below.
@@ -238,7 +238,7 @@ tables are shown separately below.
 | [Identity Graph](#identity-graph) | 3 | 0 |
 | [Event Tracking & Web SDK](#event-tracking--web-sdk) | 3 | 0 |
 | [Segmentation & IAB Tags](#segmentation--iab-tags) | 4 | 0 |
-| [Analytics](#analytics) | 4 | 2 |
+| [Analytics](#analytics) | 5 | 2 |
 | [REST & MCP APIs](#rest--mcp-apis) | 0 | 0 |
 | [Multi-tenancy & Security](#multi-tenancy--security) | 6 | 0 |
 | [Authentication & RBAC](#authentication--rbac) | 6 | 0 |
@@ -540,11 +540,12 @@ psql -v ON_ERROR_STOP=1 -d customer360_test \
 
 ### Analytics
 
-**Inventory: 4 tables; 2 ordinary views.**
+**Inventory: 5 tables; 2 ordinary views.**
 
 | Object | Purpose and key relationships |
 | --- | --- |
 | [`crm_campaign_performance_daily`](database-schema.sql#L510) | Daily campaign performance facts. |
+| [`crm_campaign_performance_files`](database-schema.sql) | Tracking files already counted in the daily facts, so a retried file counts once. |
 | [`vw_campaign_performance_metrics`](database-schema.sql#L544) | Campaign-level spend, funnel metrics, CPA, and ROAS. |
 | [`cdp_journey_metric`](database-schema.sql#L4243) | Global journey KPI definitions and business-model applicability. |
 | [`cdp_journey_metric_domain`](database-schema.sql#L4317) | General and domain-specific KPI mappings. |

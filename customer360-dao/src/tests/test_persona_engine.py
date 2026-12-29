@@ -8,11 +8,14 @@ psycopg2 cursor/connection are mocked via the `mock_cursor`/`mock_conn`
 fixtures in conftest.py.
 """
 
+import logging
+import re
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 
-from leo_customer360_dao.agentic_engines import persona
+from leo_customer360_dao.agentic_engines import persona, persona_engine
 from leo_customer360_dao.agentic_engines.persona_engine import (
     PERSONA_CONFIG_DEFAULTS,
     PersonaResolutionEngine,
@@ -381,7 +384,12 @@ class TestPersonaResolutionEngine:
         mock_cursor.fetchall.return_value = []
         mock_cursor.fetchone.side_effect = [
             master_row,
-            {"persona_id": "old-persona", "persona_name": computation.persona_name, "persona_score": computation.persona_score},
+            {
+                "persona_id": "old-persona",
+                "persona_code": computation.persona_code,
+                "persona_name": computation.persona_name,
+                "persona_score": computation.persona_score,
+            },
             {"persona_archetype_id": "archetype-2"},
             {"next_version": 2},
             {"persona_id": "persona-2"},
@@ -396,10 +404,11 @@ class TestPersonaResolutionEngine:
     def test_resolve_persona_records_history_when_score_changes_materially(self, mock_cursor, mock_conn, monkeypatch):
         monkeypatch.setattr(persona, "LEO_GOOGLE_GENAI_API_KEY", None)
         master_row = _profile()
+        code = compute_persona(master_row).persona_code
         mock_cursor.fetchall.return_value = []
         mock_cursor.fetchone.side_effect = [
             master_row,
-            {"persona_id": "old-persona", "persona_name": "Some Old Persona #abc123", "persona_score": 1.0},
+            {"persona_id": "old-persona", "persona_code": code, "persona_name": "Some Old Persona #abc123", "persona_score": 1.0},
             {"persona_archetype_id": "archetype-3"},
             {"next_version": 2},
             {"persona_id": "persona-3"},
@@ -553,3 +562,130 @@ class TestPersonaArchetypeMatching:
         result = engine.resolve_persona(mock_cursor, "t1", master_row["master_profile_id"])
 
         assert result is None
+
+
+class TestUnchangedPersonaIsNotRewritten:
+    @pytest.fixture(autouse=True)
+    def _offline(self, monkeypatch):
+        monkeypatch.setattr(persona, "LEO_GOOGLE_GENAI_API_KEY", None)
+
+    def _rows(self, **overrides):
+        """A master row already pointing at an active persona that matches what
+        would be computed now, with NUMERIC columns as psycopg2 returns them."""
+        master = _profile(current_persona_id="persona-1", persona_name="Own Name", persona_summary="Own summary")
+        computation = compute_persona(master)
+        current = {
+            "persona_id": "persona-1",
+            "persona_archetype_id": "archetype-1",
+            "computed_version": 7,
+            "persona_name": "Name Some Other Profile Wrote",
+            "persona_code": computation.persona_code,
+            "lifecycle_stage": computation.lifecycle_stage,
+            "customer_value_tier": computation.customer_value_tier,
+            "risk_level": computation.risk_level,
+            "next_best_action": computation.next_best_action,
+        }
+        for column in ("match_score", "confidence_score"):
+            current[column] = Decimal(f"{getattr(computation, column):.4f}")
+        for column in ("persona", "behavior", "engagement", "financial", "loyalty", "relationship", "risk"):
+            current[f"{column}_score"] = Decimal(f"{getattr(computation, column + '_score'):.2f}")
+        current.update(overrides)
+        return master, current
+
+    def _resolve(self, cursor, master, current):
+        cursor.fetchall.return_value = []
+        cursor.fetchone.side_effect = [
+            master,
+            current,
+            {"persona_archetype_id": "archetype-2"},
+            {"next_version": 8},
+            {"persona_id": "persona-2"},
+        ]
+        result = PersonaResolutionEngine(schema="customer360").resolve_persona(
+            cursor, "t1", master["master_profile_id"]
+        )
+        queries = [call.args[0] for call in cursor.execute.call_args_list]
+        writes = [q for q in queries if re.search(r"\b(INSERT INTO|UPDATE|DELETE FROM)\b", q)]
+        return result, writes
+
+    def test_unchanged_profile_writes_nothing_despite_decimals_and_shared_name(self, mock_cursor):
+        master, current = self._rows()
+
+        result, writes = self._resolve(mock_cursor, master, current)
+
+        assert writes == []
+        assert result == {
+            "persona_id": "persona-1",
+            "persona_archetype_id": "archetype-1",
+            "persona_code": current["persona_code"],
+            "persona_name": "Own Name",
+            "persona_score": float(current["persona_score"]),
+            "computed_version": 7,
+        }
+
+    def test_unchanged_profile_makes_no_llm_call(self, mock_cursor, monkeypatch):
+        master, current = self._rows()
+
+        def _fail(*_args, **_kwargs):
+            raise AssertionError("text generation called")
+
+        monkeypatch.setattr(persona_engine, "generate_persona_name", _fail)
+        monkeypatch.setattr(persona_engine, "generate_persona_summary", _fail)
+
+        result, _ = self._resolve(mock_cursor, master, current)
+
+        assert result["persona_id"] == "persona-1"
+
+    def test_null_lifecycle_stage_counts_as_unchanged(self, mock_cursor):
+        master = _profile(
+            lifecycle_stage=None, current_persona_id="persona-1", persona_name="n", persona_summary="s"
+        )
+        computation = compute_persona(master)
+        current = vars(computation) | {"persona_id": "persona-1", "persona_archetype_id": "a", "computed_version": 1}
+
+        _, writes = self._resolve(mock_cursor, master, current)
+
+        assert writes == []
+
+    @pytest.mark.parametrize("drift, saved", [("0.01", False), ("0.40", False), ("0.60", True)])
+    def test_rounding_and_daily_creep_do_not_save_but_real_drift_does(self, mock_cursor, drift, saved):
+        master, current = self._rows()
+        current["loyalty_score"] -= Decimal(drift)
+
+        _, writes = self._resolve(mock_cursor, master, current)
+
+        assert bool(writes) is saved
+
+    def test_changed_component_score_saves_new_version(self, mock_cursor):
+        master, current = self._rows(loyalty_score=Decimal("1.00"))
+
+        result, writes = self._resolve(mock_cursor, master, current)
+
+        assert result["persona_id"] == "persona-2"
+        assert result["computed_version"] == 8
+        assert any("INSERT INTO customer360.cdp_customer_personas" in q for q in writes)
+        assert not any("cdp_persona_history" in q for q in writes)
+
+    def test_changed_persona_code_writes_history(self, mock_cursor):
+        master, current = self._rows(persona_code="retail_standard_awareness")
+
+        _, writes = self._resolve(mock_cursor, master, current)
+
+        assert any("INSERT INTO customer360.cdp_persona_history" in q for q in writes)
+
+    @pytest.mark.parametrize("pointer", [None, "some-other-persona"])
+    def test_missing_or_stale_pointer_is_repaired(self, mock_cursor, pointer):
+        master, current = self._rows()
+        master["current_persona_id"] = pointer
+
+        result, writes = self._resolve(mock_cursor, master, current)
+
+        assert result["persona_id"] == "persona-2"
+        assert any("UPDATE customer360.cdp_master_profiles" in q for q in writes)
+
+    def test_profile_lookup_logs_no_sql_or_profile_data_at_info(self, mock_cursor, caplog):
+        mock_cursor.mogrify.return_value = b"SELECT secret FROM somewhere"
+        with caplog.at_level(logging.INFO):
+            PersonaResolutionEngine()._fetch_master_profile(mock_cursor, "t1", "master-secret")
+
+        assert caplog.records == []

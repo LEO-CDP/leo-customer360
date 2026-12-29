@@ -99,13 +99,15 @@ class AnalyticsRepository:
         connection: Any,
         tenant_id: str,
         event: dict[str, Any],
+        object_key: str,
+        event_number: int,
     ) -> bool:
         """Aggregate one variant-attributed event into daily campaign metrics.
 
         Events without both campaign and variant attribution remain raw-profile
         events and are deliberately excluded from campaign performance totals.
-        The variant-aware partial unique index makes retries idempotent at the
-        daily aggregate level when the same object is replayed.
+        ``event_number`` is the event's position in ``object_key``. The last
+        counted position is saved with the metrics, so a retried file counts once.
         """
         campaign_id = self._uuid_text(event.get("campaign_id"))
         variant_id = self._uuid_text(event.get("experiment_variant_id"))
@@ -156,6 +158,20 @@ class AnalyticsRepository:
                 (tenant_id, variant_id, campaign_id),
             )
             if cursor.fetchone() is None:
+                connection.rollback()
+                return False
+            cursor.execute(
+                f"""
+                INSERT INTO {self.db_schema}.crm_campaign_performance_files AS counted (
+                    tenant_id, data_source_id, object_key, events_counted
+                ) VALUES (%s, %s, %s, %s)
+                ON CONFLICT (tenant_id, data_source_id, object_key)
+                DO UPDATE SET events_counted = EXCLUDED.events_counted, updated_at = NOW()
+                WHERE counted.events_counted < EXCLUDED.events_counted
+                """,
+                (tenant_id, event["data_source_id"], object_key, event_number),
+            )
+            if cursor.rowcount == 0:
                 connection.rollback()
                 return False
             cursor.execute(

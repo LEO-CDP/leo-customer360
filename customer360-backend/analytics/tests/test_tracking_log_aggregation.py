@@ -145,7 +145,7 @@ class FakeRedis:
         return len(self.hll.get(key, set()))
 
     def exists(self, key):
-        return int(self.locked or key in self.locked_keys)
+        return int(self.locked or key in self.locked_keys or key in self.values)
 
     def eval(self, *args):
         self.eval_calls.append(args)
@@ -155,7 +155,10 @@ class FakeRedis:
         if "DEL" in script:
             self.locked_keys.discard(args[2])
             return 1
-        return next(self.results)
+        result = next(self.results)
+        if result:
+            self.values[args[3]] = args[4]
+        return result
 
 
 def fake_dao_dependencies():
@@ -385,9 +388,13 @@ def test_process_tracking_logs_counts_new_objects_and_skips_checkpointed_objects
             ),
         }
     )
-    redis_client = FakeRedis([1, 0])
+    redis_client = FakeRedis([1])
+    redis_client.values[
+        "s3://data-tracking-source-1/events/2026-08-25-09/second.jsonl.gz"
+    ] = "2026-08-25-07"
     redis_client.states["analytics:data-source-state:source-1"] = {
         "last_processed_object": "events/2026-08-24-23/old.jsonl.gz",
+        "last_processed_hour": "2026-08-24-23",
     }
     monkeypatch.setattr(
         aggregation,
@@ -416,11 +423,13 @@ def test_process_tracking_logs_counts_new_objects_and_skips_checkpointed_objects
         "events_added": 2,
         "sources_total": 1,
     }
-    assert campaign_writer.call_count == 3
+    assert campaign_writer.call_count == 2
     assert all(
         call.args[0] is connection for call in campaign_writer.call_args_list
     )
-    assert len(s3.get_calls) == 2
+    assert [call["Key"] for call in s3.get_calls] == [
+        "events/2026-08-25-08/first.jsonl.gz"
+    ]
     increment_call = next(call for call in redis_client.eval_calls if "HINCRBY" in call[0])
     assert increment_call[3] == "s3://data-tracking-source-1/events/2026-08-25-08/first.jsonl.gz"
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{2}", str(increment_call[4]))
@@ -437,7 +446,7 @@ def test_process_tracking_logs_counts_new_objects_and_skips_checkpointed_objects
         {
             "Bucket": "data-tracking-source-1",
             "Prefix": "events/",
-            "StartAfter": "events/2026-08-24-23/old.jsonl.gz",
+            "StartAfter": "events/2026-08-24-23",
         },
     ]
     assert redis_client.states["analytics:data-source-state:source-1"][

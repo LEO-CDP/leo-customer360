@@ -228,6 +228,13 @@ class SourceStateStore:
             last_processed_object=object_key,
         )
 
+    @staticmethod
+    def checkpoint_key(bucket: str, object_key: str) -> str:
+        return f"s3://{bucket}/{object_key}"
+
+    def is_processed(self, bucket: str, object_key: str) -> bool:
+        return bool(self.redis_client.exists(self.checkpoint_key(bucket, object_key)))
+
     def increment_hourly_count(
         self,
         data_source_id: str,
@@ -239,7 +246,7 @@ class SourceStateStore:
         if event_count < 0:
             raise ValueError("event count cannot be negative")
         hourly_key = f"{data_source_id}-{hour}"
-        checkpoint_key = f"s3://{bucket}/{object_key}"
+        checkpoint_key = self.checkpoint_key(bucket, object_key)
         result = self.redis_client.eval(
             INCREMENT_IF_NEW_SCRIPT,
             2,
