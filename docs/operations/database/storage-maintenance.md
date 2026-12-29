@@ -21,7 +21,7 @@ Times are Vietnam time (`Asia/Ho_Chi_Minh`).
 | `s3_db_backup_job` | `s3_db_backup_schedule`, daily 00:30 | Only old backups, after a new one is complete: database backups older than 14 days (the newest 3 complete ones always stay), and replaced file copies older than 14 days. | Anything outside `db/`, `s3/` and `s3-index/` in the backup bucket. The current copy of a file, even when the source file is deleted. |
 | `persona_archive_job` | `persona_archive_schedule`, daily 05:00 | Persona versions older than 30 days, with their features, score details and history. It first saves them to S3 and checks the row counts. | Active personas. A profile's current persona. Versions with no `computed_at` date. Anything it could not save and check. It does not run for real without a backup from the last 26 hours. |
 | `storage_check_job` | `storage_check_schedule`, every 6 hours | Nothing. It checks database size, S3 size, daily growth and job freshness. It writes a small snapshot under `metrics/storage/` in the main bucket. | Everything. The snapshots are not cleaned up. |
-| `s3_lifecycle_job` | Manual only | It sets a bucket rule. S3 then deletes `dagster-compute-logs/` objects older than 14 days. Optional second rule: moves `personas/` in the archive bucket to a cheaper class after 30 days. | Other folders. Archived personas. It changes nothing if a bucket already has rules made by someone else. |
+| `s3_lifecycle_job` | Manual only | It sets a bucket rule. S3 then deletes `dagster-compute-logs/` objects older than 90 days (`S3_LOG_RETENTION_DAYS`). Optional second rule: moves `personas/` in the archive bucket to a cheaper class after 30 days. | Other folders. Archived personas. It changes nothing if a bucket already has rules made by someone else. |
 | `alert_test_job` | Manual only | Nothing. It sends one test alert. | Everything. |
 
 `maintenance_failure_sensor` is not a job. It sends an alert when one of the
@@ -67,13 +67,13 @@ step is deployed again.
 | `DB_VOLUME_GB` | `30` | GitHub variable. Change it after you resize the database volume |
 | `DB_LOG_RETENTION_DAYS` | `14` | GitHub variable |
 | `DB_RUN_RETENTION_DAYS` | `30` | GitHub variable. Must not be less than `DB_LOG_RETENTION_DAYS` |
+| `S3_LOG_RETENTION_DAYS` | `90` | GitHub variable, 7 or more. After a change, run `s3_lifecycle_job` with `execute: true` to update the bucket rule |
 | `ARCHIVE_STORAGE_CLASS` | none (archives are not moved) | GitHub variable. Use a class name that VNG vStorage supports |
-| `STORAGE_GROWTH_ALERT_MB_PER_DAY` | `200` | Not passed by the deploy script |
+| `BACKUP_RETENTION_DAYS` | `14` | GitHub variable, 7 or more. The newest 3 complete backups always stay |
+| `PERSONA_RETENTION_DAYS` | `30` | GitHub variable, 1 or more. Older persona versions are archived to S3, then deleted. `retention_days` in a manual launch overrides it |
+| `STORAGE_GROWTH_ALERT_MB_PER_DAY` | `200` | GitHub variable |
 | `PERSONA_ARCHIVE_BUCKET` | `<MINIO_BUCKET>-archive` | Not passed by the deploy script. The default needs no setting. The bucket is created on the first real archive run |
 | `DAGSTER_MAX_RUNTIME_SECONDS` | `10800` (3 hours) | Not passed by the deploy script. A longer run is stopped and fails |
-
-The S3 compute log rule always uses 14 days. `DB_LOG_RETENTION_DAYS` does not
-change it.
 
 ## First-Time Setup
 
