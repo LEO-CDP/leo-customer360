@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BACKEND_DIR)
@@ -76,19 +77,25 @@ def dagster_cleanup_op(context: OpExecutionContext) -> None:
     )
 
 
+def _days(configured, env_name, default) -> str:
+    """Launch config first, then the environment. The script itself validates the value."""
+    return str(configured) if configured is not None else os.environ.get(env_name) or default
+
+
 class BackupConfig(Config):
     execute: bool = False  # a manual launch is a dry run; the schedule sets it
-    retention_days: int = 14
+    retention_days: Optional[int] = None  # BACKUP_RETENTION_DAYS, else 14
 
 
 @op
 def backup_op(context: OpExecutionContext, config: BackupConfig) -> None:
-    args = ["-m", "maintenance.backup", "--retention-days", str(config.retention_days)]
+    args = ["-m", "maintenance.backup", "--retention-days",
+            _days(config.retention_days, "BACKUP_RETENTION_DAYS", "14")]
     _run(context, [*args, "--execute"] if config.execute else args)
 
 
 class PersonaArchiveConfig(Config):
-    retention_days: int = 30
+    retention_days: Optional[int] = None  # PERSONA_RETENTION_DAYS, else 30
     max_minutes: float = 120
     batch_size: int = 5000
     execute: bool = False  # a manual launch is a dry run; the schedule sets it
@@ -106,7 +113,7 @@ def persona_archive_op(context: OpExecutionContext, config: PersonaArchiveConfig
             )
     args = [
         "-m", "maintenance.persona_archive",
-        "--retention-days", str(config.retention_days),
+        "--retention-days", _days(config.retention_days, "PERSONA_RETENTION_DAYS", "30"),
         "--max-minutes", str(config.max_minutes),
         "--batch-size", str(config.batch_size),
     ]

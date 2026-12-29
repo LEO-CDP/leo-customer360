@@ -145,3 +145,19 @@ def test_failure_sensor_sends_job_run_and_first_error_line(monkeypatch):
     ).for_run_failure()
     d.maintenance_failure_sensor(context)
     assert sent == [("critical", "broken_job failed", f"run {result.run_id}\nValueError: first line")]
+
+
+def test_retention_config_beats_environment_beats_default(monkeypatch):
+    def days():
+        d.backup_op(build_op_context(), d.BackupConfig())
+        d.persona_archive_op(build_op_context(), d.PersonaArchiveConfig())
+        return [c[c.index("--retention-days") + 1] for c in Popen.calls[-2:]]
+
+    monkeypatch.setenv("BACKUP_RETENTION_DAYS", "")
+    monkeypatch.delenv("PERSONA_RETENTION_DAYS", raising=False)
+    assert days() == ["14", "30"]
+    monkeypatch.setenv("BACKUP_RETENTION_DAYS", "21")
+    monkeypatch.setenv("PERSONA_RETENTION_DAYS", "60")
+    assert days() == ["21", "60"]
+    d.persona_archive_op(build_op_context(), d.PersonaArchiveConfig(retention_days=0))
+    assert "0" in Popen.calls[-1]  # reaches the script, which refuses it
