@@ -178,6 +178,10 @@ jobs:
           DB_VOLUME_GB: ${{ vars.DB_VOLUME_GB }}   # `backend` step: vDB volume size; unset => 30
           DB_LOG_RETENTION_DAYS: ${{ vars.DB_LOG_RETENTION_DAYS }}   # `backend` step: Dagster log cleanup; unset => 14
           DB_RUN_RETENTION_DAYS: ${{ vars.DB_RUN_RETENTION_DAYS }}   # `backend` step: Dagster run cleanup; unset => 30
+          S3_LOG_RETENTION_DAYS: ${{ vars.S3_LOG_RETENTION_DAYS }}   # `backend` step: Dagster job logs in S3; unset => 90
+          BACKUP_RETENTION_DAYS: ${{ vars.BACKUP_RETENTION_DAYS }}   # `backend` step: nightly backups; unset => 14
+          PERSONA_RETENTION_DAYS: ${{ vars.PERSONA_RETENTION_DAYS }}   # `backend` step: old persona versions in the database; unset => 30
+          STORAGE_GROWTH_ALERT_MB_PER_DAY: ${{ vars.STORAGE_GROWTH_ALERT_MB_PER_DAY }}   # `backend` step: growth alert; unset => 200
           ARCHIVE_STORAGE_CLASS: ${{ vars.ARCHIVE_STORAGE_CLASS }}   # `backend` step: persona archive storage class; unset => no transition rule
           ERROR_COLLECTOR_LINK_TEMPLATE: ${{ vars.ERROR_COLLECTOR_LINK_TEMPLATE }}   # `frontend` step: optional per-error link, {method} {path} {status}
           ERROR_COLLECTOR_BATCH_SIZE: ${{ vars.ERROR_COLLECTOR_BATCH_SIZE }}   # `frontend` step: optional; unset => 10

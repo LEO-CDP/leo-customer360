@@ -251,7 +251,28 @@ def test_csv_values_with_newlines_are_one_record_each():
 
 # --- real Postgres ----------------------------------------------------------
 
-DATABASE_URL = os.environ.get("MAINTENANCE_TEST_DATABASE_URL")
+POSTGRES_IMAGE = "postgres:15"  # the major version of the hosted database
+
+
+@pytest.fixture(scope="module")
+def database_url():
+    """MAINTENANCE_TEST_DATABASE_URL if set, else a Postgres container (needs Docker)."""
+    url = os.environ.get("MAINTENANCE_TEST_DATABASE_URL")
+    if url:
+        yield url
+        return
+    in_ci = bool(os.environ.get("CI"))  # there, a missing Docker must fail, not skip
+    try:
+        import docker
+        from testcontainers.community.postgres import PostgresContainer
+
+        docker.from_env().ping()
+    except Exception as exc:  # noqa: BLE001
+        if in_ci:
+            raise
+        pytest.skip(f"no Docker or testcontainers: {type(exc).__name__}")
+    with PostgresContainer(POSTGRES_IMAGE, driver=None) as postgres:
+        yield postgres.get_connection_url()
 
 
 def schema_trigger_function():
@@ -303,20 +324,20 @@ CREATE POLICY tenant_policy ON customer360.cdp_customer_personas
 
 
 @pytest.fixture
-def database():
+def database(database_url):
     """A connection to a throwaway database, acting as a role that RLS applies to."""
     psycopg2 = pytest.importorskip("psycopg2")
     from psycopg2.extensions import make_dsn
 
     name = f"persona_archive_test_{uuid.uuid4().hex[:8]}"
-    admin = psycopg2.connect(DATABASE_URL)
+    admin = psycopg2.connect(database_url)
     admin.autocommit = True
     with admin.cursor() as cur:
         cur.execute(f"CREATE DATABASE {name}")
         cur.execute(f"CREATE ROLE {name} NOSUPERUSER NOBYPASSRLS")
     conn = None
     try:
-        conn = psycopg2.connect(make_dsn(DATABASE_URL, dbname=name))
+        conn = psycopg2.connect(make_dsn(database_url, dbname=name))
         with conn.cursor() as cur:
             cur.execute(SETUP.format(role=name))
             cur.execute(schema_trigger_function())
@@ -332,7 +353,6 @@ def database():
         admin.close()
 
 
-@pytest.mark.skipif(not DATABASE_URL, reason="MAINTENANCE_TEST_DATABASE_URL not set")
 def test_real_postgres_archive_and_restore(database):
     conn = database
     tenant, unlisted, archetype = TENANT, str(uuid.uuid4()), str(uuid.uuid4())

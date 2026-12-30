@@ -86,7 +86,7 @@ def meaningful(rules):
     )
 
 
-def run(client, log_retention_days=14, execute=False):
+def run(client, log_retention_days=90, execute=False):
     if log_retention_days < MIN_LOG_RETENTION_DAYS:
         sys.exit(f"refusing log-retention-days < {MIN_LOG_RETENTION_DAYS}")
     main_bucket = os.environ.get("MINIO_BUCKET")
@@ -144,7 +144,8 @@ def run(client, log_retention_days=14, execute=False):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--log-retention-days", type=int, default=14)
+    p.add_argument("--log-retention-days", type=int,
+                   default=os.environ.get("S3_LOG_RETENTION_DAYS") or "90")
     p.add_argument("--execute", action="store_true", help="apply the rules (default is dry-run)")
     args = p.parse_args(argv)
     run(make_client(), args.log_retention_days, args.execute)

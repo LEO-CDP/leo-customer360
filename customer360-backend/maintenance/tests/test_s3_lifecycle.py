@@ -38,7 +38,7 @@ LOG_RULE = {
     "ID": "leo-maintenance-expire-dagster-logs",
     "Status": "Enabled",
     "Filter": {"Prefix": "dagster-compute-logs/"},
-    "Expiration": {"Days": 14},
+    "Expiration": {"Days": 90},
 }
 
 
@@ -64,7 +64,7 @@ def test_unknown_rule_stops_everything(monkeypatch, rules):
 
 
 def test_own_old_rule_is_replaced():
-    client = Client({"main": [{**LOG_RULE, "Expiration": {"Days": 90}}]})
+    client = Client({"main": [{**LOG_RULE, "Expiration": {"Days": 14}}]})
     s3.run(client, execute=True)
     assert client.buckets["main"] == [LOG_RULE]
 
@@ -116,3 +116,15 @@ def test_other_errors_raise_and_short_retention_refused():
         s3.run(Denied({}), execute=True)
     with pytest.raises(SystemExit):
         s3.run(Client({"main": []}), log_retention_days=6, execute=True)
+
+
+@pytest.mark.parametrize("value,days", [("30", 30), ("", 90), (None, 90)])
+def test_log_retention_comes_from_the_environment(monkeypatch, value, days):
+    if value is None:
+        monkeypatch.delenv("S3_LOG_RETENTION_DAYS", raising=False)
+    else:
+        monkeypatch.setenv("S3_LOG_RETENTION_DAYS", value)
+    client = Client({"main": []})
+    monkeypatch.setattr(s3, "make_client", lambda: client)
+    s3.main(["--execute"])
+    assert client.puts[0][1][0]["Expiration"] == {"Days": days}
